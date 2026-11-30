@@ -138,6 +138,28 @@ for (const marker of [
   assert(content.includes(marker), `YouTube feature marker is missing: ${marker}`);
 }
 
+// AI website modification
+const aiContent = readFileSync(join(ROOT, "ai-content.js"), "utf8");
+const aiBackground = readFileSync(join(ROOT, "ai-background.js"), "utf8");
+assert(
+  manifest.content_scripts.some((entry) => entry.js?.join(",") === "ai-shared.js,ai-content.js"),
+  "The AI content script is not registered."
+);
+assert(manifest.side_panel?.default_path === "sidepanel.html", "The AI side panel is not registered.");
+assert(manifest.permissions.includes("sidePanel"), "sidePanel permission is missing.");
+assert(
+  !manifest.permissions.includes("userScripts") && !manifest.permissions.includes("identity"),
+  "userScripts and identity must stay optional so updates do not prompt existing users."
+);
+assert(background.includes("importScripts(\"ai-shared.js\", \"ai-providers.js\", \"ai-crypto.js\", \"ai-background.js\")"), "background.js does not load the AI modules.");
+assert(background.includes("startsWith(\"SIMPL_AI_\")"), "background.js must leave SIMPL_AI_ messages to ai-background.js.");
+for (const marker of ["SIMPL_AI_APPLY", "SIMPL_AI_UNDO", "SIMPL_AI_SCAN", "syncPresetsWithUrl", "simpl-ai-reinject"]) {
+  assert(aiContent.includes(marker), `AI content marker is missing: ${marker}`);
+}
+for (const marker of ["SIMPL_AI_GENERATE", "userScripts.execute", "appDataFolder", "pushPresetsToChromeSync", "encryptJson"]) {
+  assert(aiBackground.includes(marker), `AI background marker is missing: ${marker}`);
+}
+
 console.log(JSON.stringify({
   manifestVersion: manifest.version,
   networkRules: primary.length + secondary.length,

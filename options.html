@@ -10,9 +10,15 @@
     <header class="topbar">
       <div>
         <h1>Simpl</h1>
-        <p>Hidden elements, website settings, and activity</p>
+        <p>Hidden elements, AI website changes, presets, and sync</p>
       </div>
-      <div class="top-actions">
+      <nav class="tabs" aria-label="Settings sections">
+        <a class="tab" href="#hidden" data-tab="hidden">Hidden elements</a>
+        <a class="tab" href="#ai" data-tab="ai">AI</a>
+        <a class="tab" href="#presets" data-tab="presets">Presets <span id="presetCountBadge" class="count" hidden></span></a>
+        <a class="tab" href="#sync" data-tab="sync">Sync</a>
+      </nav>
+      <div class="top-actions" id="hiddenTopActions">
         <button id="exportData" type="button">Export</button>
         <label class="import">
           Import
@@ -21,7 +27,7 @@
       </div>
     </header>
 
-    <main class="layout">
+    <main class="layout tab-panel" id="tab-hidden" data-panel="hidden">
       <aside class="sites-panel">
         <label class="search-label" for="siteSearch">Search websites</label>
         <input id="siteSearch" type="search" placeholder="example.com">
@@ -84,6 +90,299 @@
       </section>
     </main>
 
+    <!-- ================= AI ================= -->
+    <section class="tab-panel ai-page" id="tab-ai" data-panel="ai" hidden>
+      <div class="ai-columns">
+        <div class="ai-main">
+          <section class="panel" id="providersPanel">
+            <div class="panel-head">
+              <div>
+                <h2>AI providers</h2>
+                <p>Simpl uses your own AI key to change websites. Keys stay on this computer unless you turn on encrypted sync.</p>
+              </div>
+              <button id="addProvider" class="primary" type="button">Add a provider</button>
+            </div>
+            <div id="providerCards" class="provider-cards"></div>
+            <p id="noProviders" class="empty-state small">No AI connected yet. Press “Add a provider” and Simpl will walk you through it.</p>
+          </section>
+
+          <section class="panel wizard" id="wizard" hidden>
+            <div class="panel-head">
+              <div>
+                <p class="kicker" id="wizardKicker">Step 1 of 5</p>
+                <h2 id="wizardTitle">Choose an AI provider</h2>
+              </div>
+              <button id="wizardClose" class="ghost" type="button">Cancel</button>
+            </div>
+            <ol class="stepper" id="stepper">
+              <li data-step="1">Provider</li>
+              <li data-step="2">Get a key</li>
+              <li data-step="3">Connect</li>
+              <li data-step="4">Model</li>
+              <li data-step="5">Done</li>
+            </ol>
+
+            <div class="wizard-step" data-step="1">
+              <div id="providerChoices" class="choice-grid"></div>
+            </div>
+
+            <div class="wizard-step" data-step="2" hidden>
+              <p id="keyIntro" class="lead"></p>
+              <ol id="keySteps" class="numbered"></ol>
+              <div class="row">
+                <a id="keyLink" class="button primary" href="#" target="_blank" rel="noopener">Open key page</a>
+                <button id="toStep3" type="button">I have my key</button>
+              </div>
+              <p id="keyPrivacy" class="hint"></p>
+            </div>
+
+            <div class="wizard-step" data-step="3" hidden>
+              <label id="keyField" class="field">
+                <span>Paste your API key</span>
+                <div class="input-row">
+                  <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the key here">
+                  <button id="toggleKey" type="button">Show</button>
+                </div>
+                <small id="keyHint" class="hint"></small>
+              </label>
+              <label id="baseUrlField" class="field" hidden>
+                <span>Ollama address</span>
+                <input id="baseUrlInput" type="text" spellcheck="false" placeholder="http://localhost:11434">
+              </label>
+              <div class="row">
+                <button id="back2" type="button">Back</button>
+                <button id="testConnection" class="primary" type="button">Test connection</button>
+              </div>
+              <p id="connectResult" class="result-line" hidden></p>
+            </div>
+
+            <div class="wizard-step" data-step="4" hidden>
+              <div class="input-row">
+                <input id="modelSearch" type="search" placeholder="Search models">
+                <label class="toggle inline"><input id="freeOnly" type="checkbox"> Free only</label>
+              </div>
+              <div id="modelList" class="model-list" role="listbox" aria-label="Models"></div>
+              <div class="row">
+                <button id="back3" type="button">Back</button>
+                <button id="testModel" type="button">Send a test prompt</button>
+                <button id="finishWizard" class="primary" type="button">Use this model</button>
+              </div>
+              <p id="modelResult" class="result-line" hidden></p>
+            </div>
+
+            <div class="wizard-step" data-step="5" hidden>
+              <div class="done">
+                <div class="done-icon" aria-hidden="true">✓</div>
+                <div>
+                  <h3 id="doneTitle">You're connected</h3>
+                  <p>Open any website, click the Simpl icon, then <strong>AI Modify</strong>. Describe what you want changed and Simpl previews it before anything is saved. Shortcut: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>.</p>
+                </div>
+              </div>
+              <div class="row">
+                <button id="wizardDone" class="primary" type="button">Done</button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <aside class="ai-side">
+          <section class="panel">
+            <h2>Behaviour</h2>
+            <label class="setting"><input id="setAutoRun" type="checkbox"><span><strong>Apply saved presets automatically</strong><small>When you visit a site with presets, Simpl applies them without another AI request.</small></span></label>
+            <label class="setting"><input id="setToast" type="checkbox"><span><strong>Show a small notice when presets apply</strong><small>Includes a one-click Undo.</small></span></label>
+            <label class="setting"><input id="setAllowJs" type="checkbox"><span><strong>Allow JavaScript changes</strong><small>Some changes (shortcuts, player controls) need code. Off means CSS and safe actions only.</small></span></label>
+            <label class="setting"><input id="setTextSnippets" type="checkbox"><span><strong>Include short page text in scans</strong><small>Helps the AI find things by their label. Emails and long numbers are masked; form values and passwords are never read.</small></span></label>
+            <label class="field">
+              <span>Scan detail</span>
+              <select id="setScanDetail">
+                <option value="quick">Quick (smaller, faster, cheaper)</option>
+                <option value="standard">Standard</option>
+                <option value="deep">Deep (large pages, strong models)</option>
+              </select>
+            </label>
+          </section>
+          <section class="panel">
+            <h2>JavaScript runner</h2>
+            <p id="jsRunnerText" class="hint">Checking…</p>
+            <button id="enableUserScripts" type="button" hidden>Enable full JavaScript mode</button>
+            <ol id="userScriptsSteps" class="numbered small" hidden>
+              <li>Open <code>chrome://extensions</code> and click <strong>Details</strong> on Simpl.</li>
+              <li>Turn on <strong>Allow user scripts</strong> (older Chrome: turn on Developer mode).</li>
+              <li>Come back here; this box updates on its own.</li>
+            </ol>
+          </section>
+          <section class="panel">
+            <h2>Recent AI requests</h2>
+            <ul id="historyList" class="history-list"></ul>
+          </section>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ================= Presets ================= -->
+    <section class="tab-panel presets-page" id="tab-presets" data-panel="presets" hidden>
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Saved presets</h2>
+            <p>Presets apply automatically on matching websites. Edit, duplicate, share or repair them here.</p>
+          </div>
+          <div class="row">
+            <button id="exportPresets" type="button">Export all</button>
+            <label class="import">Import<input id="importPresets" type="file" accept="application/json,.json"></label>
+          </div>
+        </div>
+        <div class="filters">
+          <input id="presetSearch" type="search" placeholder="Search presets or websites">
+          <select id="presetCategory"><option value="">All categories</option></select>
+        </div>
+        <p id="presetMessage" class="result-line" hidden></p>
+        <div id="presetGroups" class="preset-groups"></div>
+        <p id="presetsEmpty" class="empty-state small" hidden>No presets yet. Open a website, use AI Modify, and press “Save as preset”.</p>
+      </div>
+    </section>
+
+    <!-- ================= Sync ================= -->
+    <section class="tab-panel sync-page" id="tab-sync" data-panel="sync" hidden>
+      <div class="sync-grid">
+        <section class="panel">
+          <h2>Chrome Sync</h2>
+          <p>Your AI settings (provider, model and behaviour) always follow your Chrome profile. Presets can too, while they fit in Chrome's small sync space.</p>
+          <label class="setting"><input id="setChromePresetSync" type="checkbox"><span><strong>Sync presets with Chrome Sync</strong><small>Up to about 90 KB of presets. Use Google Drive below for bigger collections.</small></span></label>
+          <div class="meter"><span id="chromeMeter"></span></div>
+          <p id="chromeSyncText" class="hint"></p>
+        </section>
+
+        <section class="panel">
+          <h2>Google Drive</h2>
+          <p>Optional. Stores presets and settings in a private, hidden app folder in your Google Drive, so large collections sync across computers. Simpl can't see your other Drive files.</p>
+          <div id="driveDisconnected">
+            <button id="driveConnect" class="primary" type="button">Connect Google account</button>
+            <p id="driveNeedsClient" class="note warn" hidden>Google sign-in isn't configured for this copy of Simpl yet. Add an OAuth client ID under Advanced.</p>
+          </div>
+          <div id="driveConnected" hidden>
+            <p class="connected-line"><span class="status-dot ok"></span><span id="driveAccount">Connected</span></p>
+            <p id="driveStatus" class="hint"></p>
+            <div class="row">
+              <button id="driveSyncNow" type="button">Sync now</button>
+              <button id="driveDisconnect" class="danger" type="button">Disconnect</button>
+            </div>
+            <label class="toggle inline small"><input id="driveDeleteRemote" type="checkbox"> Also delete Simpl's data from Drive</label>
+          </div>
+          <p id="driveError" class="note warn" hidden></p>
+          <details class="advanced">
+            <summary>Advanced: Google OAuth client</summary>
+            <p class="hint">Create an OAuth client of type <strong>Web application</strong> in Google Cloud Console, enable the Google Drive API, and add this exact redirect URI:</p>
+            <div class="input-row"><input id="redirectUrl" type="text" readonly><button id="copyRedirect" type="button">Copy</button></div>
+            <label class="field"><span>OAuth client ID</span><input id="clientIdInput" type="text" spellcheck="false" placeholder="1234567890-abc.apps.googleusercontent.com"></label>
+            <button id="saveClientId" type="button">Save client ID</button>
+          </details>
+        </section>
+
+        <section class="panel">
+          <h2>API keys</h2>
+          <p>By default your AI keys never leave this computer. You can sync them encrypted with a passphrase only you know. Simpl can't recover it if you forget it.</p>
+          <div id="keySyncOff">
+            <label class="field"><span>Passphrase (8+ characters)</span><input id="passphrase" type="password" autocomplete="new-password"></label>
+            <label class="field"><span>Repeat passphrase</span><input id="passphrase2" type="password" autocomplete="new-password"></label>
+            <button id="enableKeySync" type="button">Turn on encrypted key sync</button>
+          </div>
+          <div id="keySyncUnlock" hidden>
+            <p class="note info">Encrypted keys from another computer are available. Enter the same passphrase to unlock them here.</p>
+            <label class="field"><span>Passphrase</span><input id="unlockPassphrase" type="password" autocomplete="current-password"></label>
+            <button id="unlockKeys" class="primary" type="button">Unlock keys</button>
+          </div>
+          <div id="keySyncOn" hidden>
+            <p class="connected-line"><span class="status-dot ok"></span>Keys sync encrypted (AES-256, passphrase never stored).</p>
+            <button id="disableKeySync" class="danger" type="button">Stop syncing keys</button>
+          </div>
+          <p id="keySyncMessage" class="result-line" hidden></p>
+        </section>
+      </div>
+    </section>
+
+    <dialog id="presetDialog" class="preset-dialog">
+      <form method="dialog" id="presetForm">
+        <div class="panel-head">
+          <h2 id="dialogTitle">Edit preset</h2>
+          <button id="dialogClose" class="ghost" type="button" value="cancel">Close</button>
+        </div>
+        <div class="dialog-grid">
+          <label class="field"><span>Title</span><input id="editTitle" type="text" maxlength="70" required></label>
+          <label class="field"><span>Category</span><select id="editCategory"></select></label>
+          <label class="field wide"><span>Description</span><textarea id="editDescription" rows="2" maxlength="400"></textarea></label>
+          <label class="field"><span>Website</span><input id="editHost" type="text" spellcheck="false" required></label>
+          <label class="field"><span>Only pages starting with (optional)</span><input id="editPath" type="text" spellcheck="false" placeholder="/watch"></label>
+          <div class="field wide checks">
+            <label class="toggle inline"><input id="editSubdomains" type="checkbox"> Include subdomains</label>
+            <label class="toggle inline"><input id="editEnabled" type="checkbox"> Enabled</label>
+            <label class="toggle inline"><input id="editAutoRun" type="checkbox"> Apply automatically</label>
+            <label class="toggle inline"><input id="editPersist" type="checkbox"> Keep re-applying as the page changes</label>
+          </div>
+          <label class="field wide"><span>Actions (JSON)</span><textarea id="editActions" class="mono" rows="8" spellcheck="false"></textarea></label>
+          <label class="field wide"><span>CSS</span><textarea id="editCss" class="mono" rows="5" spellcheck="false"></textarea></label>
+          <label class="field wide"><span>JavaScript</span><textarea id="editJs" class="mono" rows="5" spellcheck="false"></textarea></label>
+          <label class="field wide"><span>Undo JavaScript</span><textarea id="editUndoJs" class="mono" rows="3" spellcheck="false"></textarea></label>
+        </div>
+        <p id="editError" class="note warn" hidden></p>
+        <div class="dialog-foot">
+          <button id="restoreVersion" type="button" hidden>Restore previous version</button>
+          <span class="spacer"></span>
+          <button id="dialogCancel" type="button">Cancel</button>
+          <button id="dialogSave" class="primary" type="submit" value="save">Save changes</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="repairDialog" class="preset-dialog">
+      <div class="panel-head">
+        <div>
+          <p class="kicker">AI repair</p>
+          <h2 id="repairTitle">Repairing preset</h2>
+        </div>
+        <button id="repairClose" class="ghost" type="button">Close</button>
+      </div>
+      <p id="repairStatus" class="result-line"></p>
+      <div id="repairBody" hidden>
+        <p id="repairSummary"></p>
+        <div class="diff">
+          <div><h3>Before</h3><pre id="repairBefore" class="code"></pre></div>
+          <div><h3>After</h3><pre id="repairAfter" class="code"></pre></div>
+        </div>
+        <p id="repairTest" class="result-line" hidden></p>
+      </div>
+      <div class="dialog-foot">
+        <button id="repairTestButton" type="button" disabled>Test on the page</button>
+        <span class="spacer"></span>
+        <button id="repairSave" class="primary" type="button" disabled>Save fix</button>
+      </div>
+    </dialog>
+
+    <template id="presetCardTemplate">
+      <article class="preset-card">
+        <div class="preset-main">
+          <label class="switch" title="Enabled"><input class="p-enabled" type="checkbox" role="switch"></label>
+          <div class="preset-text">
+            <div class="preset-title-row">
+              <strong class="p-title"></strong>
+              <span class="badge p-category"></span>
+              <span class="badge muted p-js" hidden>JavaScript</span>
+              <span class="badge warn p-broken" hidden>Needs repair</span>
+            </div>
+            <p class="p-description"></p>
+            <small class="p-meta"></small>
+          </div>
+        </div>
+        <div class="preset-buttons">
+          <button class="p-edit" type="button">Edit</button>
+          <button class="p-duplicate" type="button">Duplicate</button>
+          <button class="p-export" type="button">Export</button>
+          <button class="p-repair" type="button">Repair with AI</button>
+          <button class="p-delete danger" type="button">Delete</button>
+        </div>
+      </article>
+    </template>
+
     <template id="siteButtonTemplate">
       <button class="site-button" type="button">
         <span class="site-host"></span>
@@ -104,5 +403,9 @@
     </template>
 
     <script src="options.js"></script>
+    <script src="ai-shared.js"></script>
+    <script src="ai-providers.js"></script>
+    <script src="ai-crypto.js"></script>
+    <script src="ai-options.js"></script>
   </body>
 </html>

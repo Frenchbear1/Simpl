@@ -1,0 +1,759 @@
+(() => {
+  "use strict";
+
+  const AI = window.SimplAI;
+  const { PROVIDERS } = window.SimplAIProviders;
+  const { KEYS } = AI;
+  const $ = (id) => document.getElementById(id);
+
+  const els = {
+    siteLabel: $("siteLabel"),
+    providerChip: $("providerChip"),
+    setupCard: $("setupCard"),
+    blockedCard: $("blockedCard"),
+    blockedText: $("blockedText"),
+    composer: $("composer"),
+    requestInput: $("requestInput"),
+    examples: $("examples"),
+    scanButton: $("scanButton"),
+    generateButton: $("generateButton"),
+    busy: $("busy"),
+    busyText: $("busyText"),
+    composerError: $("composerError"),
+    scanCard: $("scanCard"),
+    scanStats: $("scanStats"),
+    scanRaw: $("scanRaw"),
+    resultCard: $("resultCard"),
+    resultKicker: $("resultKicker"),
+    resultTitle: $("resultTitle"),
+    resultCategory: $("resultCategory"),
+    resultSummary: $("resultSummary"),
+    resultQuestion: $("resultQuestion"),
+    resultWarnings: $("resultWarnings"),
+    jsNotice: $("jsNotice"),
+    jsRisks: $("jsRisks"),
+    resultActions: $("resultActions"),
+    cssBlock: $("cssBlock"),
+    resultCss: $("resultCss"),
+    jsBlock: $("jsBlock"),
+    resultJs: $("resultJs"),
+    resultMeta: $("resultMeta"),
+    previewRow: $("previewRow"),
+    previewButton: $("previewButton"),
+    appliedRow: $("appliedRow"),
+    applyReport: $("applyReport"),
+    undoPreview: $("undoPreview"),
+    saveButton: $("saveButton"),
+    fixButton: $("fixButton"),
+    repairRow: $("repairRow"),
+    repairReport: $("repairReport"),
+    discardRepair: $("discardRepair"),
+    saveRepair: $("saveRepair"),
+    refineBlock: $("refineBlock"),
+    refineInput: $("refineInput"),
+    refineButton: $("refineButton"),
+    saveForm: $("saveForm"),
+    saveTitle: $("saveTitle"),
+    saveCategory: $("saveCategory"),
+    saveDescription: $("saveDescription"),
+    saveHost: $("saveHost"),
+    saveSubdomains: $("saveSubdomains"),
+    savePathOnly: $("savePathOnly"),
+    savePath: $("savePath"),
+    saveAutoRun: $("saveAutoRun"),
+    cancelSave: $("cancelSave"),
+    activeCard: $("activeCard"),
+    activeList: $("activeList"),
+    undoAll: $("undoAll"),
+    reloadHint: $("reloadHint"),
+    reloadTab: $("reloadTab"),
+    presetsCard: $("presetsCard"),
+    presetList: $("presetList"),
+    presetEmpty: $("presetEmpty"),
+    presetTemplate: $("presetTemplate"),
+    managePresets: $("managePresets"),
+    openSettings: $("openSettings"),
+    openSync: $("openSync"),
+    openSetup: $("openSetup")
+  };
+
+  const EXAMPLES = [
+    "Hide the sidebar and widen the main content",
+    "Make the text larger and easier to read",
+    "Add a dark mode",
+    "Remove pop-ups and cookie banners",
+    "Play videos at 1.5× speed",
+    "Hide comments"
+  ];
+
+  const state = {
+    tabId: 0,
+    url: "",
+    host: "",
+    editable: false,
+    providerReady: false,
+    providerLabel: "",
+    result: null, // { plan, meta, mode, request, presetId, conversation }
+    applied: null, // { modId, report }
+    presets: [],
+    status: {},
+    active: [],
+    focusPresetId: "",
+    busy: false
+  };
+
+  const send = async (type, payload = {}) => {
+    const response = await chrome.runtime.sendMessage({ type, ...payload });
+    if (!response) throw new Error("Simpl did not answer. Try again.");
+    return response;
+  };
+
+  const toTab = async (type, payload = {}) => {
+    if (!state.tabId) throw new Error("No tab.");
+    await send("SIMPL_AI_ENSURE_CONTENT", { tabId: state.tabId });
+    const response = await chrome.tabs.sendMessage(state.tabId, { type, ...payload });
+    if (!response) throw new Error("The page did not answer. Reload it and try again.");
+    return response;
+  };
+
+  const openOptions = (hash = "ai") => {
+    chrome.tabs.create({ url: chrome.runtime.getURL(`options.html#${hash}`) });
+  };
+
+  const setBusy = (text) => {
+    state.busy = Boolean(text);
+    els.busy.hidden = !text;
+    els.busyText.textContent = text || "";
+    for (const button of [els.generateButton, els.scanButton, els.previewButton, els.refineButton, els.fixButton]) {
+      button.disabled = Boolean(text) || (!state.editable && button !== els.refineButton);
+    }
+    if (!text) updateComposerState();
+  };
+
+  const showError = (error) => {
+    els.composerError.hidden = !error;
+    els.composerError.textContent = error ? (error.message || String(error)) : "";
+  };
+
+  // ------------------------------------------------------------ provider
+
+  const refreshProvider = async () => {
+    const [syncData, localData] = await Promise.all([
+      chrome.storage.sync.get(KEYS.settings),
+      chrome.storage.local.get(KEYS.providers)
+    ]);
+    const settings = { ...AI.DEFAULT_SETTINGS, ...(syncData[KEYS.settings] || {}) };
+    const providers = localData[KEYS.providers] || {};
+    const meta = PROVIDERS[settings.activeProvider];
+    const config = providers[settings.activeProvider] || {};
+    const model = config.model || settings.models?.[settings.activeProvider];
+    state.providerReady = Boolean(meta && model && (!meta.needsKey || config.apiKey));
+    state.providerLabel = meta ? `${meta.short} · ${model || "no model"}` : "";
+    els.providerChip.textContent = state.providerReady ? state.providerLabel : meta ? `Finish ${meta.short} setup` : "Set up AI";
+    els.providerChip.classList.toggle("ok", state.providerReady);
+    els.setupCard.hidden = state.providerReady;
+    updateComposerState();
+  };
+
+  const updateComposerState = () => {
+    const ready = state.providerReady && state.editable && !state.busy;
+    els.generateButton.disabled = !ready || !els.requestInput.value.trim();
+    els.scanButton.disabled = !state.editable || state.busy;
+    els.composer.classList.toggle("disabled", !state.providerReady);
+  };
+
+  // ------------------------------------------------------------ tab
+
+  // "sidepanel.html?tab=<id>" pins the panel to one tab (used when it is opened as a page).
+  const pinnedTabId = Number(new URLSearchParams(location.search).get("tab")) || 0;
+
+  const refreshTab = async () => {
+    const [tab] = pinnedTabId
+      ? [await chrome.tabs.get(pinnedTabId).catch(() => null)]
+      : await chrome.tabs.query({ active: true, currentWindow: true });
+    const previousHost = state.host;
+    state.tabId = tab?.id || 0;
+    state.url = tab?.url || "";
+    try {
+      const parsed = new URL(state.url);
+      state.host = parsed.hostname;
+      state.editable = /^https?:$/.test(parsed.protocol) && !/^(chrome\.google\.com|chromewebstore\.google\.com)$/.test(parsed.hostname);
+    } catch {
+      state.host = "";
+      state.editable = false;
+    }
+    els.siteLabel.textContent = state.editable ? AI.normalizeHost(state.host) : "This page can't be changed";
+    els.blockedCard.hidden = state.editable;
+    els.blockedText.textContent = "Open a normal website to change it. Browser pages and the Chrome Web Store can't be modified.";
+    if (previousHost && previousHost !== state.host) {
+      clearResult();
+    }
+    updateComposerState();
+    await Promise.all([refreshPresets(), refreshActive()]);
+  };
+
+  const refreshActive = async () => {
+    state.active = [];
+    if (state.editable && state.tabId) {
+      try {
+        const response = await chrome.tabs.sendMessage(state.tabId, { type: "SIMPL_AI_LIST_ACTIVE" });
+        state.active = response?.active || [];
+      } catch {
+        state.active = [];
+      }
+    }
+    renderActive();
+    renderPresets();
+  };
+
+  const renderActive = () => {
+    els.activeList.replaceChildren();
+    const list = state.active;
+    els.activeCard.hidden = !list.length;
+    for (const mod of list) {
+      const li = document.createElement("li");
+      li.className = "item";
+      const dot = document.createElement("span");
+      dot.className = `status-dot ${mod.ok ? "active" : "broken"}`;
+      const text = document.createElement("div");
+      text.className = "item-text";
+      const title = document.createElement("strong");
+      title.className = "item-title";
+      title.textContent = mod.label;
+      const sub = document.createElement("small");
+      sub.className = "item-sub";
+      sub.textContent = `${mod.kind === "auto" ? "Saved preset, applied automatically" : mod.kind === "preset" ? "Saved preset" : "Preview"}${mod.hasJs ? " · JavaScript" : ""}${mod.unmatched ? ` · ${mod.unmatched} part${mod.unmatched === 1 ? "" : "s"} not found` : ""}`;
+      text.append(title, sub);
+      const undo = document.createElement("button");
+      undo.type = "button";
+      undo.className = "small";
+      undo.textContent = "Undo";
+      undo.addEventListener("click", async () => {
+        const result = await toTab("SIMPL_AI_UNDO", { modId: mod.modId });
+        if (state.applied?.modId === mod.modId) {
+          state.applied = null;
+          renderResultState();
+        }
+        els.reloadHint.hidden = !result?.needsReload;
+        await refreshActive();
+      });
+      li.append(dot, text, undo);
+      els.activeList.appendChild(li);
+    }
+  };
+
+  // ------------------------------------------------------------ presets
+
+  const refreshPresets = async () => {
+    const data = await chrome.storage.local.get([KEYS.presets, KEYS.presetStatus]);
+    state.presets = state.editable ? AI.presetsForUrl(data[KEYS.presets], state.url) : [];
+    state.status = data[KEYS.presetStatus] || {};
+    renderPresets();
+  };
+
+  const savePresetPatch = async (id, patch) => {
+    const data = await chrome.storage.local.get(KEYS.presets);
+    const map = data[KEYS.presets] || {};
+    if (!map[id]) return;
+    map[id] = { ...map[id], ...patch, updatedAt: AI.nowIso() };
+    await chrome.storage.local.set({ [KEYS.presets]: map });
+  };
+
+  const renderPresets = () => {
+    els.presetList.replaceChildren();
+    els.presetEmpty.hidden = state.presets.length > 0;
+    for (const preset of state.presets) {
+      const fragment = els.presetTemplate.content.cloneNode(true);
+      const li = fragment.querySelector(".preset");
+      const status = state.status[preset.id];
+      const active = state.active.some((mod) => mod.presetId === preset.id);
+      const broken = status && !status.ok;
+      const dot = fragment.querySelector(".status-dot");
+      dot.classList.add(broken ? "broken" : active ? "active" : status?.ok ? "ok" : "idle");
+      dot.title = broken ? "Some parts could not be found last time" : active ? "Active now" : "Saved";
+      fragment.querySelector(".item-title").textContent = preset.title;
+      const bits = [preset.category];
+      if (!preset.enabled) bits.push("disabled");
+      if (broken) bits.push(status.errors?.[0] ? "error last run" : `${status.unmatched} part${status.unmatched === 1 ? "" : "s"} missing`);
+      if (preset.js) bits.push("JavaScript");
+      fragment.querySelector(".item-sub").textContent = bits.join(" · ");
+      li.title = preset.description || preset.request || "";
+      const auto = fragment.querySelector(".preset-auto");
+      auto.checked = preset.enabled && preset.autoRun;
+      auto.addEventListener("change", () => savePresetPatch(preset.id, { autoRun: auto.checked, enabled: auto.checked ? true : preset.enabled }));
+      const run = fragment.querySelector(".preset-run");
+      const undo = fragment.querySelector(".preset-undo");
+      run.textContent = active ? "Re-run" : "Run";
+      undo.disabled = !active;
+      run.addEventListener("click", async () => {
+        try {
+          const result = await toTab("SIMPL_AI_RUN_PRESET", { presetId: preset.id });
+          if (!result.ok) throw new Error(result.error || "Could not run the preset.");
+        } catch (error) {
+          showError(error);
+        }
+        await refreshTab();
+      });
+      undo.addEventListener("click", async () => {
+        const result = await toTab("SIMPL_AI_UNDO_PRESET", { presetId: preset.id });
+        els.reloadHint.hidden = !result?.needsReload;
+        await refreshActive();
+      });
+      const repair = fragment.querySelector(".preset-repair");
+      repair.disabled = !state.providerReady;
+      repair.classList.toggle("primary", Boolean(broken));
+      repair.addEventListener("click", () => repairPreset(preset));
+      if (state.focusPresetId === preset.id) {
+        li.classList.add("focus");
+        requestAnimationFrame(() => li.scrollIntoView({ block: "center", behavior: "smooth" }));
+      }
+      els.presetList.appendChild(fragment);
+    }
+  };
+
+  // ------------------------------------------------------------ generate
+
+  const describeAction = (action) => {
+    const verbs = {
+      hide: "Hide",
+      show: "Show",
+      remove: "Remove",
+      style: "Restyle",
+      addClass: "Add class",
+      removeClass: "Remove class",
+      setText: "Set text",
+      setAttribute: "Set attr",
+      removeAttribute: "Remove attr",
+      click: action.repeat ? "Auto-click" : "Click",
+      move: "Move",
+      insertElement: "Insert",
+      media: "Media",
+      scroll: "Scroll"
+    };
+    let detail = action.selector || "";
+    if (action.type === "style") detail += ` { ${Object.entries(action.styles).map(([k, v]) => `${k}: ${v}`).join("; ")} }`;
+    if (action.type === "media") detail = `${action.op}${action.value !== undefined ? ` ${action.value}` : ""} on ${action.selector}`;
+    if (action.type === "move") detail += ` → ${action.position} ${action.target}`;
+    if (action.type === "insertElement") detail = `<${action.tag}> ${action.position} ${action.selector}`;
+    if (action.type === "setText") detail += ` = "${AI.clampText(action.text, 40)}"`;
+    return { verb: verbs[action.type] || action.type, detail, note: action.note || "" };
+  };
+
+  const clearResult = () => {
+    state.result = null;
+    state.applied = null;
+    els.resultCard.hidden = true;
+    els.saveForm.hidden = true;
+  };
+
+  const renderResult = () => {
+    const result = state.result;
+    if (!result) {
+      els.resultCard.hidden = true;
+      return;
+    }
+    const { plan, meta } = result;
+    els.resultCard.hidden = false;
+    els.resultKicker.textContent = result.mode === "repair" ? "Suggested repair" : "Suggested change";
+    els.resultTitle.textContent = plan.title;
+    els.resultCategory.textContent = plan.category;
+    els.resultSummary.textContent = plan.summary || plan.description || "";
+    els.resultQuestion.hidden = !plan.question;
+    els.resultQuestion.textContent = plan.question;
+    els.resultWarnings.replaceChildren();
+    for (const warning of plan.warnings) {
+      const li = document.createElement("li");
+      li.textContent = warning;
+      els.resultWarnings.appendChild(li);
+    }
+    els.resultWarnings.hidden = !plan.warnings.length;
+    els.jsNotice.hidden = !plan.js;
+    els.jsRisks.textContent = plan.jsRisks.length
+      ? `Review it first: it ${plan.jsRisks.join(", ")}.`
+      : "Open “JavaScript” below to review it. Simpl runs it only when you press the button.";
+    els.resultActions.replaceChildren();
+    plan.actions.forEach((action, index) => {
+      const { verb, detail, note } = describeAction(action);
+      const li = document.createElement("li");
+      li.title = note ? `${note}\nClick to highlight on the page` : "Click to highlight on the page";
+      const v = document.createElement("span");
+      v.className = "verb";
+      v.textContent = verb;
+      const code = document.createElement("code");
+      code.textContent = detail;
+      const hit = document.createElement("span");
+      hit.className = "hit";
+      const entry = state.applied?.report?.actions?.[index];
+      if (entry) {
+        hit.textContent = entry.error ? "invalid" : entry.matched ? `${entry.matched} found` : action.optional ? "optional" : "not found";
+        hit.classList.toggle("miss", !entry.matched && !action.optional);
+      }
+      li.append(v, code, hit);
+      if (action.selector) {
+        li.addEventListener("click", () => toTab("SIMPL_AI_FLASH", { selector: action.selector }).catch(() => {}));
+      }
+      els.resultActions.appendChild(li);
+    });
+    els.cssBlock.hidden = !plan.css;
+    els.resultCss.textContent = plan.css;
+    els.jsBlock.hidden = !plan.js;
+    els.resultJs.textContent = plan.undoJs ? `${plan.js}\n\n// ---- undo ----\n${plan.undoJs}` : plan.js;
+    const bits = [];
+    if (meta?.provider) bits.push(`${PROVIDERS[meta.provider]?.short || meta.provider} · ${meta.model}`);
+    if (meta?.ms) bits.push(`${(meta.ms / 1000).toFixed(1)}s`);
+    if (meta?.scanSummary?.frameworks?.length) bits.push(meta.scanSummary.frameworks.slice(0, 3).join(", "));
+    els.resultMeta.textContent = bits.join(" · ");
+    renderResultState();
+  };
+
+  const renderResultState = () => {
+    const result = state.result;
+    if (!result) return;
+    const empty = !result.plan.actions.length && !result.plan.css && !result.plan.js;
+    const applied = Boolean(state.applied);
+    const repair = result.mode === "repair";
+    els.previewRow.hidden = applied || empty;
+    els.previewButton.textContent = result.plan.js ? (repair ? "Run & preview fix" : "Run & preview") : (repair ? "Preview fix" : "Preview on page");
+    els.appliedRow.hidden = !applied || repair;
+    els.repairRow.hidden = !applied || !repair;
+    if (applied) {
+      const report = state.applied.report;
+      const total = report.actions.filter((a) => a.type !== "scroll").length;
+      const found = report.actions.filter((a) => a.matched && a.type !== "scroll").length;
+      let text;
+      if (report.ok) {
+        text = total ? `Applied. All ${total} part${total === 1 ? "" : "s"} found on the page.` : "Applied.";
+      } else if (report.errors.length) {
+        text = `Applied with problems: ${report.errors[0]}`;
+      } else {
+        text = `Applied ${found} of ${total} parts. ${report.unmatched} could not be found.`;
+      }
+      const target = repair ? els.repairReport : els.applyReport;
+      target.textContent = text;
+      target.className = `report ${report.ok ? "ok" : "partial"}`;
+      els.fixButton.hidden = report.ok;
+    }
+    els.saveForm.hidden = els.saveForm.hidden || !applied;
+  };
+
+  const runGenerate = async (payload, label) => {
+    showError(null);
+    setBusy("Scanning the page…");
+    const steps = setTimeout(() => setBusy(`Asking ${state.providerLabel.split(" · ")[0] || "the AI"}… this can take a few seconds`), 900);
+    try {
+      const response = await send("SIMPL_AI_GENERATE", { tabId: state.tabId, ...payload });
+      if (!response.ok) throw new Error(response.error || "The AI request failed.");
+      if (state.applied && payload.mode !== "repair") {
+        await toTab("SIMPL_AI_UNDO", { modId: state.applied.modId }).catch(() => {});
+      }
+      state.applied = null;
+      state.result = {
+        plan: response.plan,
+        meta: response,
+        mode: payload.mode || "create",
+        request: payload.request || state.result?.request || "",
+        presetId: payload.presetId || ""
+      };
+      els.saveForm.hidden = true;
+      els.refineInput.value = "";
+      els.refineBlock.open = false;
+      renderResult();
+      els.resultCard.scrollIntoView({ block: "start", behavior: "smooth" });
+      if (response.empty && !response.plan.question) {
+        showError("The AI didn't suggest any change. Try describing it differently.");
+      }
+    } catch (error) {
+      showError(error);
+    } finally {
+      clearTimeout(steps);
+      setBusy("");
+      await refreshActive();
+    }
+    return label;
+  };
+
+  const generate = () => {
+    const request = els.requestInput.value.trim();
+    if (!request) return;
+    runGenerate({ request, mode: "create" });
+  };
+
+  const refine = (feedback) => {
+    if (!state.result) return;
+    const text = String(feedback || "").trim();
+    if (!text) return;
+    runGenerate({
+      request: state.result.request,
+      mode: "create",
+      previousPlan: state.result.plan,
+      report: state.applied?.report || null,
+      feedback: text
+    });
+  };
+
+  const repairPreset = async (preset) => {
+    state.focusPresetId = preset.id;
+    els.requestInput.value = "";
+    await runGenerate({ mode: "repair", presetId: preset.id, request: preset.request || preset.title });
+  };
+
+  const preview = async () => {
+    const result = state.result;
+    if (!result) return;
+    showError(null);
+    setBusy(result.plan.js ? "Running on the page…" : "Applying…");
+    try {
+      if (result.mode === "repair") {
+        await toTab("SIMPL_AI_UNDO_PRESET", { presetId: result.presetId }).catch(() => {});
+      }
+      const response = await toTab("SIMPL_AI_APPLY", {
+        plan: result.plan,
+        label: result.plan.title,
+        kind: "preview"
+      });
+      if (!response.ok) throw new Error(response.error || "Could not apply the change.");
+      state.applied = { modId: response.modId, report: response.report };
+      renderResult();
+    } catch (error) {
+      showError(error);
+    } finally {
+      setBusy("");
+      await refreshActive();
+    }
+  };
+
+  const undoPreview = async () => {
+    if (!state.applied) return;
+    const result = await toTab("SIMPL_AI_UNDO", { modId: state.applied.modId }).catch(() => null);
+    els.reloadHint.hidden = !result?.needsReload;
+    state.applied = null;
+    els.saveForm.hidden = true;
+    renderResult();
+    await refreshActive();
+  };
+
+  // ------------------------------------------------------------ save
+
+  const openSaveForm = () => {
+    const plan = state.result.plan;
+    const scope = AI.defaultScopeFor(state.url);
+    let path = "/";
+    try {
+      const parsed = new URL(state.url);
+      const segments = parsed.pathname.split("/").filter(Boolean);
+      path = segments.length ? `/${segments[0]}` : "/";
+    } catch {
+      // ignore
+    }
+    els.saveTitle.value = plan.title;
+    els.saveCategory.replaceChildren(...AI.CATEGORIES.map((category) => new Option(category, category, false, category === plan.category)));
+    els.saveDescription.value = plan.description || plan.summary || "";
+    els.saveHost.value = scope.host;
+    els.saveSubdomains.checked = true;
+    els.savePathOnly.checked = false;
+    els.savePathOnly.disabled = path === "/";
+    els.savePath.textContent = path;
+    els.saveAutoRun.checked = true;
+    els.saveForm.hidden = false;
+    els.saveTitle.focus();
+    els.saveForm.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  };
+
+  const savePreset = async (event) => {
+    event.preventDefault();
+    const plan = { ...state.result.plan, title: els.saveTitle.value.trim() || state.result.plan.title, category: els.saveCategory.value, description: els.saveDescription.value.trim() };
+    const preset = AI.createPreset({
+      plan,
+      url: state.url,
+      request: state.result.request,
+      scope: {
+        host: els.saveHost.value,
+        includeSubdomains: els.saveSubdomains.checked,
+        pathPrefix: els.savePathOnly.checked ? els.savePath.textContent : ""
+      },
+      provider: state.result.meta?.provider,
+      model: state.result.meta?.model
+    });
+    preset.autoRun = els.saveAutoRun.checked;
+    const data = await chrome.storage.local.get(KEYS.presets);
+    const map = data[KEYS.presets] || {};
+    map[preset.id] = preset;
+    // The preview becomes the preset's live instance so it is not applied twice.
+    if (state.applied) {
+      await toTab("SIMPL_AI_UNDO", { modId: state.applied.modId }).catch(() => {});
+      state.applied = null;
+    }
+    await chrome.storage.local.set({ [KEYS.presets]: map });
+    if (!preset.autoRun) {
+      await toTab("SIMPL_AI_RUN_PRESET", { presetId: preset.id }).catch(() => {});
+    }
+    clearResult();
+    els.requestInput.value = "";
+    state.focusPresetId = preset.id;
+    setTimeout(refreshTab, 400);
+  };
+
+  const saveRepair = async () => {
+    const result = state.result;
+    const data = await chrome.storage.local.get([KEYS.presets, KEYS.presetStatus]);
+    const map = data[KEYS.presets] || {};
+    const current = map[result.presetId];
+    if (!current) return;
+    const history = [AI.snapshotForHistory(current, "Before AI repair"), ...(current.history || [])].slice(0, 3);
+    map[result.presetId] = AI.normalizePreset({
+      ...current,
+      actions: result.plan.actions,
+      css: result.plan.css,
+      js: result.plan.js,
+      undoJs: result.plan.undoJs,
+      persist: result.plan.persist,
+      description: current.description || result.plan.description,
+      history,
+      repairedAt: AI.nowIso(),
+      updatedAt: AI.nowIso()
+    });
+    const status = data[KEYS.presetStatus] || {};
+    delete status[result.presetId];
+    if (state.applied) {
+      await toTab("SIMPL_AI_UNDO", { modId: state.applied.modId }).catch(() => {});
+      state.applied = null;
+    }
+    await chrome.storage.local.set({ [KEYS.presets]: map, [KEYS.presetStatus]: status });
+    await toTab("SIMPL_AI_RUN_PRESET", { presetId: result.presetId }).catch(() => {});
+    clearResult();
+    setTimeout(refreshTab, 400);
+  };
+
+  // ------------------------------------------------------------ scan view
+
+  const showScan = async () => {
+    showError(null);
+    setBusy("Scanning the page…");
+    try {
+      const response = await send("SIMPL_AI_SCAN_TAB", { tabId: state.tabId });
+      if (!response.ok) throw new Error(response.error || "Scan failed.");
+      const scan = response.scan;
+      const js = scan.javascript || {};
+      const stats = [
+        [scan.outline.split("\n").length, "page elements"],
+        [scan.media.length, "videos / audio"],
+        [scan.overlays.length, "pop-ups & sticky bars"],
+        [scan.interactive.buttons.length, "buttons"],
+        [(js.globals || []).length, "exposed functions"],
+        [scan.iframes.length, "embedded frames"]
+      ];
+      els.scanStats.replaceChildren(...stats.map(([value, label]) => {
+        const div = document.createElement("div");
+        div.className = "stat";
+        const strong = document.createElement("strong");
+        strong.textContent = value;
+        const small = document.createElement("small");
+        small.textContent = label;
+        div.append(strong, small);
+        return div;
+      }));
+      if (js.frameworks?.length) {
+        const div = document.createElement("p");
+        div.className = "meta";
+        div.style.gridColumn = "1 / -1";
+        div.textContent = `Built with: ${js.frameworks.join(", ")}`;
+        els.scanStats.appendChild(div);
+      }
+      els.scanRaw.textContent = JSON.stringify(scan, null, 1);
+      els.scanCard.hidden = false;
+    } catch (error) {
+      showError(error);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  // ------------------------------------------------------------ wiring
+
+  for (const example of EXAMPLES) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = example;
+    button.addEventListener("click", () => {
+      els.requestInput.value = example;
+      updateComposerState();
+      els.requestInput.focus();
+    });
+    els.examples.appendChild(button);
+  }
+
+  els.requestInput.addEventListener("input", updateComposerState);
+  els.requestInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) generate();
+  });
+  els.generateButton.addEventListener("click", generate);
+  els.scanButton.addEventListener("click", showScan);
+  $("closeScan").addEventListener("click", () => {
+    els.scanCard.hidden = true;
+  });
+  els.previewButton.addEventListener("click", preview);
+  els.undoPreview.addEventListener("click", undoPreview);
+  els.saveButton.addEventListener("click", openSaveForm);
+  els.cancelSave.addEventListener("click", () => {
+    els.saveForm.hidden = true;
+  });
+  els.saveForm.addEventListener("submit", savePreset);
+  els.fixButton.addEventListener("click", () => {
+    const missing = state.applied?.report?.actions?.filter((a) => !a.matched && a.selector).map((a) => a.selector) || [];
+    refine(`Some parts did not work.${missing.length ? ` These selectors matched nothing: ${missing.join(", ")}.` : ""}${state.applied?.report?.errors?.length ? ` Errors: ${state.applied.report.errors.join("; ")}` : ""} Use selectors that exist in the scan.`);
+  });
+  els.refineButton.addEventListener("click", () => refine(els.refineInput.value));
+  els.discardRepair.addEventListener("click", async () => {
+    const presetId = state.result?.presetId;
+    await undoPreview();
+    clearResult();
+    if (presetId) await toTab("SIMPL_AI_RUN_PRESET", { presetId }).catch(() => {});
+    await refreshActive();
+  });
+  els.saveRepair.addEventListener("click", saveRepair);
+  els.undoAll.addEventListener("click", async () => {
+    const result = await toTab("SIMPL_AI_UNDO_ALL").catch(() => null);
+    els.reloadHint.hidden = !result?.needsReload;
+    state.applied = null;
+    renderResult();
+    await refreshActive();
+  });
+  els.reloadTab.addEventListener("click", () => {
+    chrome.tabs.reload(state.tabId);
+    els.reloadHint.hidden = true;
+  });
+  els.providerChip.addEventListener("click", () => openOptions("ai"));
+  els.openSetup.addEventListener("click", () => openOptions("ai"));
+  els.openSettings.addEventListener("click", () => openOptions("ai"));
+  els.openSync.addEventListener("click", () => openOptions("sync"));
+  els.managePresets.addEventListener("click", () => openOptions(`presets${state.host ? `=${encodeURIComponent(AI.normalizeHost(state.host))}` : ""}`));
+
+  chrome.tabs.onActivated.addListener(() => refreshTab().catch(() => {}));
+  chrome.tabs.onUpdated.addListener((tabId, info) => {
+    if (tabId === state.tabId && (info.status === "complete" || info.url)) {
+      setTimeout(() => refreshTab().catch(() => {}), info.status === "complete" ? 600 : 0);
+    }
+  });
+  chrome.windows?.onFocusChanged.addListener(() => refreshTab().catch(() => {}));
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && (changes[KEYS.presets] || changes[KEYS.presetStatus])) refreshPresets().catch(() => {});
+    if ((area === "local" && changes[KEYS.providers]) || (area === "sync" && changes[KEYS.settings])) refreshProvider().catch(() => {});
+    if (area === "session" && changes.simpl_ai_panel_focus?.newValue) {
+      state.focusPresetId = changes.simpl_ai_panel_focus.newValue.presetId || "";
+      refreshTab().catch(() => {});
+    }
+  });
+
+  const init = async () => {
+    try {
+      const focus = (await chrome.storage.session.get("simpl_ai_panel_focus")).simpl_ai_panel_focus;
+      if (focus && Date.now() - focus.at < 30000) state.focusPresetId = focus.presetId || "";
+    } catch {
+      // session storage unavailable
+    }
+    await refreshProvider();
+    await refreshTab();
+  };
+
+  init().catch((error) => showError(error));
+})();

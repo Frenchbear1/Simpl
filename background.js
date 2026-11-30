@@ -1,3 +1,6 @@
+// AI website modification lives in its own files; see AI_FEATURES.md.
+importScripts("ai-shared.js", "ai-providers.js", "ai-crypto.js", "ai-background.js");
+
 (() => {
   "use strict";
 
@@ -203,7 +206,7 @@
 
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: ["cosmetic.js", "content.js", "youtube-preview.js"]
+      files: ["cosmetic.js", "content.js", "youtube-preview.js", "ai-shared.js", "ai-content.js"]
     });
   };
 
@@ -311,6 +314,9 @@
   });
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (typeof message?.type === "string" && message.type.startsWith("SIMPL_AI_")) {
+      return false; // answered by ai-background.js
+    }
     handleRuntimeMessage(message, sender)
       .then((response) => {
         sendResponse(response || { ok: false });
