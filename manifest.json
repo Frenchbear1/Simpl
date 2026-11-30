@@ -1,14 +1,21 @@
 {
   "manifest_version": 3,
   "name": "Simpl",
-  "version": "1.17.1",
+  "version": "1.18.0",
   "minimum_chrome_version": "121",
-  "description": "Hide page elements and block ads with bundled community filter lists.",
+  "description": "Hide page elements, block ads with bundled community filter lists, and change any website with your own AI.",
   "permissions": [
     "storage",
+    "unlimitedStorage",
     "activeTab",
     "scripting",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "sidePanel",
+    "alarms"
+  ],
+  "optional_permissions": [
+    "userScripts",
+    "identity"
   ],
   "host_permissions": [
     "http://*/*",
@@ -43,6 +50,9 @@
     "service_worker": "background.js"
   },
   "options_page": "options.html",
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
   "content_scripts": [
     {
       "matches": [
@@ -80,6 +90,17 @@
     },
     {
       "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "ai-shared.js",
+        "ai-content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
         "http://*.youtube.com/*",
         "https://*.youtube.com/*"
       ],
@@ -96,6 +117,13 @@
         "mac": "Alt+Shift+H"
       },
       "description": "Toggle element picker"
+    },
+    "open-ai-panel": {
+      "suggested_key": {
+        "default": "Alt+Shift+M",
+        "mac": "Alt+Shift+M"
+      },
+      "description": "Open the AI website modification panel"
     }
   }
 }

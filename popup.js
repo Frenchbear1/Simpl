@@ -42,7 +42,7 @@
 
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        files: ["cosmetic.js", "content.js", "youtube-preview.js"]
+        files: ["cosmetic.js", "content.js", "youtube-preview.js", "ai-shared.js", "ai-content.js"]
       });
 
       return chrome.tabs.sendMessage(tab.id, { type });
@@ -152,6 +152,44 @@
     chrome.storage.local.set({ [YOUTUBE_AD_FILTERS_KEY]: youtubeAdFilters.checked });
   });
 
+  // AI Modify opens the side panel. sidePanel.open must run inside the click,
+  // so the window id is looked up ahead of time.
+  const openAi = document.getElementById("openAi");
+  const openAiLabel = document.getElementById("openAiLabel");
+  let currentWindowId = null;
+  chrome.windows.getCurrent().then((win) => {
+    currentWindowId = win.id;
+  }).catch(() => {});
+
+  openAi.addEventListener("click", () => {
+    const opening = currentWindowId !== null && chrome.sidePanel?.open
+      ? chrome.sidePanel.open({ windowId: currentWindowId })
+      : Promise.reject(new Error("Side panel unavailable"));
+    opening
+      .then(() => window.close())
+      .catch(() => {
+        chrome.tabs.create({ url: chrome.runtime.getURL("options.html#ai") });
+      });
+  });
+
+  const refreshAiLabel = async () => {
+    const tab = await getActiveTab();
+    const data = await chrome.storage.local.get("simpl_ai_presets");
+    const presets = Object.values(data.simpl_ai_presets || {}).filter((preset) => preset && !preset.deleted && preset.enabled !== false);
+    let host = "";
+    try {
+      host = new URL(tab?.url || "").hostname.replace(/^www\./, "").toLowerCase();
+    } catch {
+      return;
+    }
+    const count = presets.filter((preset) => {
+      const wanted = String(preset.scope?.host || "");
+      return wanted && (host === wanted || (preset.scope.includeSubdomains !== false && host.endsWith(`.${wanted}`)));
+    }).length;
+    openAiLabel.textContent = count ? `AI Modify · ${count} preset${count === 1 ? "" : "s"}` : "AI Modify";
+  };
+
+  refreshAiLabel().catch(() => {});
   refreshAdBlockStatus();
   refreshYoutubeSettings().catch(() => {});
 

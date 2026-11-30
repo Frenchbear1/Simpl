@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Simpl AI</title>
+    <link rel="stylesheet" href="sidepanel.css">
+  </head>
+  <body>
+    <header class="top">
+      <img class="logo" src="icons/icon-32.png" alt="" width="26" height="26">
+      <div class="top-text">
+        <h1>AI Modify</h1>
+        <p id="siteLabel">Checking this tab…</p>
+      </div>
+      <button id="providerChip" class="chip" type="button" title="AI settings">Set up AI</button>
+    </header>
+
+    <main>
+      <section id="setupCard" class="card setup" hidden>
+        <h2>Connect an AI to get started</h2>
+        <p>Use your own free key from Gemini, Groq or OpenRouter, or a local Ollama model. Setup takes about two minutes and walks you through every step.</p>
+        <button id="openSetup" class="primary wide" type="button">Start setup</button>
+      </section>
+
+      <section id="blockedCard" class="card muted" hidden>
+        <p id="blockedText">Simpl can't change this page.</p>
+      </section>
+
+      <section id="composer" class="card composer">
+        <label for="requestInput" class="label">What do you want to change?</label>
+        <textarea id="requestInput" rows="4" placeholder="e.g. Hide the comments and make the article text larger"></textarea>
+        <div id="examples" class="examples" aria-label="Examples"></div>
+        <div class="composer-actions">
+          <button id="scanButton" type="button" title="See what Simpl can read on this page">Scan page</button>
+          <button id="generateButton" class="primary" type="button">Generate</button>
+        </div>
+        <p id="busy" class="busy" hidden><span class="spinner" aria-hidden="true"></span><span id="busyText">Working…</span></p>
+        <p id="composerError" class="error" hidden></p>
+      </section>
+
+      <section id="scanCard" class="card" hidden>
+        <div class="card-head">
+          <h2>Page scan</h2>
+          <button id="closeScan" class="ghost small" type="button">Close</button>
+        </div>
+        <div id="scanStats" class="stats"></div>
+        <details>
+          <summary>Show everything the AI receives</summary>
+          <pre id="scanRaw" class="code"></pre>
+        </details>
+      </section>
+
+      <section id="resultCard" class="card result" hidden>
+        <div class="card-head">
+          <div>
+            <p id="resultKicker" class="kicker">Suggested change</p>
+            <h2 id="resultTitle"></h2>
+          </div>
+          <span id="resultCategory" class="badge"></span>
+        </div>
+        <p id="resultSummary" class="summary"></p>
+        <p id="resultQuestion" class="note info" hidden></p>
+        <ul id="resultWarnings" class="note warn list" hidden></ul>
+        <div id="jsNotice" class="note js" hidden>
+          <strong>This change runs JavaScript on the page.</strong>
+          <span id="jsRisks"></span>
+        </div>
+        <ol id="resultActions" class="actions-list"></ol>
+        <details id="cssBlock" hidden>
+          <summary>CSS</summary>
+          <pre id="resultCss" class="code"></pre>
+        </details>
+        <details id="jsBlock" hidden>
+          <summary>JavaScript</summary>
+          <pre id="resultJs" class="code"></pre>
+        </details>
+        <p id="resultMeta" class="meta"></p>
+
+        <div id="previewRow" class="row">
+          <button id="previewButton" class="primary wide" type="button">Preview on page</button>
+        </div>
+        <div id="appliedRow" class="applied" hidden>
+          <p id="applyReport" class="report"></p>
+          <div class="row">
+            <button id="undoPreview" type="button">Undo</button>
+            <button id="saveButton" class="primary" type="button">Save as preset</button>
+          </div>
+          <div class="row">
+            <button id="fixButton" class="ghost" type="button" hidden>Ask AI to fix what's missing</button>
+          </div>
+        </div>
+        <div id="repairRow" class="applied" hidden>
+          <p id="repairReport" class="report"></p>
+          <div class="row">
+            <button id="discardRepair" type="button">Discard</button>
+            <button id="saveRepair" class="primary" type="button">Save fix</button>
+          </div>
+        </div>
+
+        <details id="refineBlock" class="refine">
+          <summary>Not quite right? Refine it</summary>
+          <textarea id="refineInput" rows="3" placeholder="e.g. Also hide the footer, and keep the logo visible"></textarea>
+          <button id="refineButton" class="wide" type="button">Try again with this feedback</button>
+        </details>
+
+        <form id="saveForm" class="save-form" hidden>
+          <h3>Save as preset</h3>
+          <label>Title <input id="saveTitle" type="text" maxlength="70" required></label>
+          <label>Category <select id="saveCategory"></select></label>
+          <label>Description <textarea id="saveDescription" rows="2" maxlength="400"></textarea></label>
+          <label>Website <input id="saveHost" type="text" spellcheck="false" required></label>
+          <label class="check"><input id="saveSubdomains" type="checkbox" checked> Include subdomains</label>
+          <label class="check"><input id="savePathOnly" type="checkbox"> Only pages under <code id="savePath">/</code></label>
+          <label class="check"><input id="saveAutoRun" type="checkbox" checked> Apply automatically when I visit</label>
+          <div class="row">
+            <button id="cancelSave" type="button">Cancel</button>
+            <button id="confirmSave" class="primary" type="submit">Save preset</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="activeCard" class="card" hidden>
+        <div class="card-head">
+          <h2>Active on this page</h2>
+          <button id="undoAll" class="ghost small" type="button">Undo all</button>
+        </div>
+        <ul id="activeList" class="item-list"></ul>
+        <p id="reloadHint" class="note info" hidden>Some JavaScript changes can only be fully removed by reloading. <button id="reloadTab" class="link" type="button">Reload page</button></p>
+      </section>
+
+      <section id="presetsCard" class="card">
+        <div class="card-head">
+          <h2>Presets for this site</h2>
+          <button id="managePresets" class="ghost small" type="button">Manage all</button>
+        </div>
+        <ul id="presetList" class="item-list"></ul>
+        <p id="presetEmpty" class="empty">Save a change to reuse it automatically next time you visit.</p>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <button id="openSettings" class="link" type="button">AI settings</button>
+      <span aria-hidden="true">·</span>
+      <button id="openSync" class="link" type="button">Sync</button>
+    </footer>
+
+    <template id="presetTemplate">
+      <li class="item preset">
+        <span class="status-dot" aria-hidden="true"></span>
+        <div class="item-text">
+          <strong class="item-title"></strong>
+          <small class="item-sub"></small>
+        </div>
+        <div class="item-actions">
+          <label class="switch" title="Apply automatically"><input class="preset-auto" type="checkbox" role="switch"></label>
+        </div>
+        <div class="item-buttons">
+          <button class="preset-run small" type="button">Run</button>
+          <button class="preset-undo small" type="button">Undo</button>
+          <button class="preset-repair small" type="button">Repair with AI</button>
+        </div>
+      </li>
+    </template>
+
+    <script src="ai-shared.js"></script>
+    <script src="ai-providers.js"></script>
+    <script src="sidepanel.js"></script>
+  </body>
+</html>

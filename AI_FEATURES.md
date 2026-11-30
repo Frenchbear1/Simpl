@@ -1,0 +1,61 @@
+# AI website modification
+
+Simpl can change any website from a plain-English request, using the user's own AI key.
+
+## How it works
+
+1. **Setup wizard** (Settings → AI). Pick Gemini, Groq, OpenRouter or a local Ollama, follow the numbered steps to get a key, paste it, test the connection, then pick a model from the live list (a recommended one is preselected; OpenRouter shows which models are free) and send a test prompt.
+2. **AI Modify panel** (popup → AI Modify, or `Alt+Shift+M`). The side panel scans the current page, sends the scan and the request to the AI, and shows the plan: title, category, summary, every action (click one to highlight it on the page), CSS and JavaScript.
+3. **Preview** applies the plan live. The panel reports which parts found their elements. **Undo** reverts it exactly. **Refine** sends feedback plus what happened back to the AI. **Save as preset** stores it for the site.
+4. **Presets** re-apply automatically on matching pages (no AI request), keep re-applying as the page changes (single-page apps, lazy-loaded content), and show a small notice with Undo. If parts stop matching, the preset is flagged and **Repair with AI** rescans the page and proposes a fix, keeping the last 3 versions.
+
+## Files
+
+| File | Runs in | Role |
+| --- | --- | --- |
+| `ai-shared.js` | everywhere | Storage keys, action schema and validation, plan/preset normalisation, scope matching, merge/import/export. Pure logic, unit-tested. |
+| `ai-providers.js` | service worker, settings | Provider catalog (setup steps, key pages) and the API calls: list models, chat, test. |
+| `ai-crypto.js` | service worker, settings | PBKDF2 + AES-GCM for optional encrypted key sync. |
+| `ai-background.js` | service worker | Page scan (plus a main-world probe for frameworks, exposed globals and player APIs), prompt building, AI calls, JavaScript runner, Chrome Sync and Google Drive sync. |
+| `ai-content.js` | every page | Scanner, action executor with undo, persistence observer, preset auto-run, notice. |
+| `sidepanel.*` | side panel | The AI Modify UI. |
+| `ai-options.js` | settings page | Wizard, behaviour, preset manager (edit, duplicate, export, import, delete, repair), sync. |
+
+The existing hide/picker, ad-filter and YouTube features are untouched apart from the settings page gaining tabs and the popup gaining one button.
+
+## What the AI can return
+
+Structured actions (preferred, exactly undoable): `hide`, `show`, `remove`, `style`, `addClass`, `removeClass`, `setText`, `setAttribute`, `removeAttribute`, `click` (optionally repeating), `move`, `insertElement`, `media` (playback rate, mute, volume, loop, seek, skip, picture-in-picture, controls), `scroll`. Plus page-wide `css`, and `js` with an `undoJs`.
+
+Safety rules applied to every plan, whatever the model says: `on*` attributes, `javascript:` URLs, `srcdoc` and `<script>` insertion are dropped; inserted text uses `textContent`; JavaScript is shown before it runs, risky patterns (cookies, storage, network, form submit, passwords, navigation) are called out, and JavaScript can be turned off entirely. Scans never read form values or passwords, and mask emails and long numbers. Page content is labelled as untrusted in the prompt.
+
+## JavaScript runner
+
+* **Full mode:** `chrome.userScripts.execute` in the page's main world, which works on every site. Needs the optional `userScripts` permission and the user turning on “Allow user scripts” for Simpl in `chrome://extensions` (Settings → AI explains this).
+* **Compatible mode (default):** `chrome.scripting.executeScript` in the main world. Works on most sites; sites with a strict CSP block it and the panel says how to switch to full mode.
+
+## Sync
+
+* **Chrome Sync** (`chrome.storage.sync`): AI settings always. Presets too while they fit (about 90 KB, chunked into 7 KB items), newest edit wins per preset, deletions sync as tombstones.
+* **Google Drive App Data** (optional): `simpl-sync.json` in the hidden app folder holds presets, settings and the encrypted key blob. Syncs on connect, after changes, on startup and every 30 minutes.
+* **API keys** stay in `chrome.storage.local` by default. Optional encrypted sync: PBKDF2-SHA256 (310k iterations) → AES-256-GCM. Only the ciphertext and salt are synced. The passphrase is never stored.
+
+### Google sign-in setup (one time, by the publisher)
+
+Drive sync needs an OAuth client. Until one is set, the Connect button explains this, and everything else works.
+
+1. In Google Cloud Console create a project, enable the **Google Drive API**, and configure the OAuth consent screen (scopes: `drive.appdata`, `openid`, `email`).
+2. Create an OAuth client of type **Web application** and add the redirect URI shown under Settings → Sync → Advanced. It is `https://<extension-id>.chromiumapp.org/`, so the store build and an unpacked build have different IDs.
+3. Either paste the client ID into Settings → Sync → Advanced (per browser), or set `BUILT_IN_GOOGLE_CLIENT_ID` in `ai-background.js` for everyone.
+
+## Permissions added
+
+`sidePanel`, `alarms` and `unlimitedStorage` are required and show no install warning, so existing users are not prompted on update. `userScripts` and `identity` are optional and are only requested when the user turns on full JavaScript mode or connects Google.
+
+## Tests
+
+```
+node tools/test-ai.mjs          # unit tests for the shared logic and crypto
+node tools/verify-extension.mjs # manifest and feature checks
+node tools/e2e-ai.mjs           # loads the extension in Chromium against a mock Ollama
+```
