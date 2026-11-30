@@ -114,6 +114,18 @@ test("export / import round trip", () => {
   assert.throws(() => AI.parsePresetImport({ nope: true }));
 });
 
+test("imported JavaScript presets wait for review; URLs lose their query", () => {
+  const raw = { id: "x1", title: "Shortcut", js: "console.log(1)", actions: [], scope: { host: "example.com" }, source: { url: "https://example.com/reset?token=SECRET#a" } };
+  const [imported] = AI.parsePresetImport({ presets: [raw] }, {});
+  assert.equal(imported.needsReview, true);
+  assert.equal(imported.autoRun, false);
+  assert.equal(imported.source.url, "https://example.com/reset");
+  const [cssOnly] = AI.parsePresetImport({ presets: [{ id: "x2", title: "Dark", css: "body{}", scope: { host: "example.com" } }] }, {});
+  assert.equal(cssOnly.needsReview, false);
+  assert.equal(cssOnly.autoRun, true);
+  assert.equal(AI.stripQuery("https://a.com/p?code=1"), "https://a.com/p");
+});
+
 test("chunking for Chrome Sync", () => {
   const text = "x".repeat(15000);
   const chunks = AI.chunkString(text, 7000);

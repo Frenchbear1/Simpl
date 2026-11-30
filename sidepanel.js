@@ -146,7 +146,7 @@
     const providers = localData[KEYS.providers] || {};
     const meta = PROVIDERS[settings.activeProvider];
     const config = providers[settings.activeProvider] || {};
-    const model = config.model || settings.models?.[settings.activeProvider];
+    const model = settings.models?.[settings.activeProvider] || config.model;
     state.providerReady = Boolean(meta && model && (!meta.needsKey || config.apiKey));
     state.providerLabel = meta ? `${meta.short} · ${model || "no model"}` : "";
     els.providerChip.textContent = state.providerReady ? state.providerLabel : meta ? `Finish ${meta.short} setup` : "Set up AI";
@@ -275,7 +275,7 @@
       const bits = [preset.category];
       if (!preset.enabled) bits.push("disabled");
       if (broken) bits.push(status.errors?.[0] ? "error last run" : `${status.unmatched} part${status.unmatched === 1 ? "" : "s"} missing`);
-      if (preset.js) bits.push("JavaScript");
+      if (preset.js) bits.push(preset.needsReview ? "JavaScript, review before use" : "JavaScript");
       fragment.querySelector(".item-sub").textContent = bits.join(" · ");
       li.title = preset.description || preset.request || "";
       const auto = fragment.querySelector(".preset-auto");
@@ -504,6 +504,9 @@
     setBusy(result.plan.js ? "Running on the page…" : "Applying…");
     try {
       if (result.mode === "repair") {
+        if (result.wasActive === undefined) {
+          result.wasActive = state.active.some((mod) => mod.presetId === result.presetId);
+        }
         await toTab("SIMPL_AI_UNDO_PRESET", { presetId: result.presetId }).catch(() => {});
       }
       const response = await toTab("SIMPL_AI_APPLY", {
@@ -705,9 +708,11 @@
   els.refineButton.addEventListener("click", () => refine(els.refineInput.value));
   els.discardRepair.addEventListener("click", async () => {
     const presetId = state.result?.presetId;
+    const wasActive = state.result?.wasActive;
     await undoPreview();
     clearResult();
-    if (presetId) await toTab("SIMPL_AI_RUN_PRESET", { presetId }).catch(() => {});
+    // Put the old preset back only if it was on the page before the preview.
+    if (presetId && wasActive) await toTab("SIMPL_AI_RUN_PRESET", { presetId }).catch(() => {});
     await refreshActive();
   });
   els.saveRepair.addEventListener("click", saveRepair);

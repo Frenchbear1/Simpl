@@ -90,6 +90,16 @@
   const UNSAFE_URL = /^\s*(javascript|vbscript|data:text\/html)/i;
 
   const nowIso = () => new Date().toISOString();
+
+  // Keeps origin + path; query strings and fragments can hold tokens.
+  const stripQuery = (url) => {
+    try {
+      const parsed = new URL(url);
+      return `${parsed.origin}${parsed.pathname}`.slice(0, 300);
+    } catch {
+      return "";
+    }
+  };
   const randomId = (prefix = "p") =>
     `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
@@ -522,7 +532,7 @@
       runAt: plan.runAt,
       createdAt: time,
       updatedAt: time,
-      source: { provider, model, url: clampText(url, 300) },
+      source: { provider, model, url: stripQuery(url) },
       history: []
     }, url);
   };
@@ -556,9 +566,10 @@
       source: isPlainObject(input.source) ? {
         provider: String(input.source.provider || ""),
         model: String(input.source.model || ""),
-        url: clampText(input.source.url, 300)
+        url: stripQuery(input.source.url)
       } : { provider: "", model: "", url: "" },
       repairedAt: input.repairedAt || "",
+      needsReview: input.needsReview === true && Boolean(plan.js),
       history: Array.isArray(input.history) ? input.history.slice(0, 3).map((entry) => ({
         savedAt: entry.savedAt || "",
         reason: clampText(entry.reason, 80),
@@ -671,8 +682,10 @@
       if (existingMap[id] && !existingMap[id].deleted) {
         id = randomId("preset");
       }
-      const preset = normalizePreset({ ...raw, id, updatedAt: nowIso(), createdAt: raw.createdAt || nowIso() });
+      const preset = normalizePreset({ ...raw, id, needsReview: Boolean(raw.js), updatedAt: nowIso(), createdAt: raw.createdAt || nowIso() });
       if (preset && !preset.deleted && preset.scope.host) {
+        // Shared JavaScript never runs on its own: it waits for the user to review it.
+        if (preset.js) preset.autoRun = false;
         imported.push(preset);
       }
     }
@@ -714,6 +727,7 @@
     nowIso,
     randomId,
     clampText,
+    stripQuery,
     isPlainObject,
     normalizeHost,
     defaultScopeFor,
