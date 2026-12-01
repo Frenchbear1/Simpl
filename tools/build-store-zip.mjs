@@ -19,7 +19,7 @@ const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "u
 
 // What ships. Top-level files by extension, plus these folders in full.
 const TOP_LEVEL_EXTENSIONS = new Set([".json", ".js", ".css", ".html", ".md"]);
-const INCLUDE_DIRS = ["icons", "licenses", "rules"];
+const INCLUDE_DIRS = ["icons", "licenses", "resources", "rules"];
 
 function walk(dir) {
   const out = [];

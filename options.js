@@ -185,13 +185,25 @@
 
   const loadFilterMeta = async () => {
     try {
-      const response = await fetch(chrome.runtime.getURL("rules/filter-metadata.json"));
-      state.filterMeta = await response.json();
+      const status = await chrome.runtime.sendMessage({ type: "SIMPL_GET_ADBLOCK_STATUS" });
+      state.filterMeta = status?.ok ? status : null;
     } catch {
       state.filterMeta = null;
     }
     renderAdBlock();
     renderOverview();
+  };
+
+  const activeListStats = () => {
+    const lists = state.filterMeta?.lists || [];
+    const active = lists.filter((list) => list.enabled);
+    return {
+      lists,
+      active,
+      networkRules: active.reduce((sum, list) => sum + (list.networkRules || 0), 0),
+      pageFilters: active.reduce((sum, list) => sum + (list.cosmeticFilters || 0), 0),
+      blockedDomains: active.reduce((sum, list) => sum + (list.blockedDomains || 0), 0)
+    };
   };
 
   const loadShortcuts = async () => {
@@ -409,9 +421,9 @@
 
     $("statAds").textContent = state.adsEnabled ? "On" : "Paused";
     $("statAds").classList.toggle("warn", !state.adsEnabled);
-    const totals = state.filterMeta?.totals;
+    const totals = state.filterMeta ? activeListStats() : null;
     $("statAdsSub").textContent = totals
-      ? `${numberFormat.format(totals.selectedNetworkRules || 0)} network rules`
+      ? `${plural(totals.active.length, "filter list")} · ${numberFormat.format(totals.networkRules)} rules`
       : "Bundled filter lists";
 
     $("statPresets").textContent = numberFormat.format(state.presetCount);
@@ -444,35 +456,91 @@
     $("youtubeAdFiltersMirror").checked = state.youtubeAdFiltersEnabled;
 
     const meta = state.filterMeta;
-    const sources = $("filterSources");
-    sources.replaceChildren();
+    const listBox = $("filterLists");
+    listBox.replaceChildren();
     if (!meta) {
       $("filterTotals").textContent = "Filter list details are unavailable.";
       return;
     }
-    const totals = meta.totals || {};
-    const cosmetic = (totals.genericCosmeticSelectors || 0) + (totals.domainCosmeticSelectors || 0);
+    $("showBlockedCount").checked = meta.showBlockedCount !== false;
+    const stats = activeListStats();
     $("filterTotals").textContent =
-      `${numberFormat.format(totals.selectedNetworkRules || 0)} network rules and ` +
-      `${numberFormat.format(cosmetic)} page filters for ${numberFormat.format(totals.cosmeticDomains || 0)} sites` +
-      (meta.generatedAt ? `, updated ${formatDate(meta.generatedAt)}` : "") + ".";
+      `${numberFormat.format(stats.networkRules)} network rules, ${numberFormat.format(stats.blockedDomains)} blocked domains and ` +
+      `${numberFormat.format(stats.pageFilters)} page filters` +
+      (meta.updatedAt ? `, updated ${formatDate(meta.updatedAt)}` : "") + ".";
 
-    for (const source of Object.values(meta.sources || {})) {
+    for (const list of stats.lists) {
+      const row = document.createElement("label");
+      row.className = "setting";
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.setAttribute("role", "switch");
+      input.checked = list.enabled;
+      input.disabled = !on;
+      input.addEventListener("change", async () => {
+        input.disabled = true;
+        try {
+          const result = await chrome.runtime.sendMessage({ type: "SIMPL_SET_FILTER_LIST", id: list.id, enabled: input.checked });
+          if (!result?.ok) throw new Error(result?.error || "Could not change the list.");
+          state.filterMeta = result;
+          const changed = result.lists.find((entry) => entry.id === list.id);
+          showToast(changed?.unavailable
+            ? `${list.name}: Chrome has no room for more rules`
+            : `${list.name} ${input.checked ? "on" : "off"}`);
+        } catch (error) {
+          showToast(error.message || "Could not change the list.");
+        } finally {
+          renderAdBlock();
+          renderOverview();
+        }
+      });
+      const text = document.createElement("span");
+      const title = document.createElement("strong");
+      title.textContent = list.name;
+      const detail = document.createElement("small");
+      const counts = `${numberFormat.format(list.networkRules || 0)} rules · ${numberFormat.format(list.cosmeticFilters || 0)} page filters`;
+      detail.textContent = `${list.description} ${counts}${list.unavailable ? " · Not enough room in Chrome right now" : ""}`;
+      text.append(title, detail);
+      row.append(input, text);
+      listBox.appendChild(row);
+    }
+
+    const paused = $("pausedSites");
+    paused.replaceChildren();
+    for (const host of meta.pausedSites || []) {
       const row = document.createElement("div");
       row.className = "source";
-      const name = document.createElement("a");
-      name.href = source.repository || "#";
-      name.target = "_blank";
-      name.rel = "noopener";
-      name.textContent = source.name || "Filter list";
-      const detail = document.createElement("span");
-      detail.textContent =
-        `${numberFormat.format(source.selectedNetworkRules || 0)} network · ` +
-        `${numberFormat.format(source.parsedCosmetic || 0)} page`;
-      row.append(name, detail);
-      sources.appendChild(row);
+      const name = document.createElement("span");
+      name.className = "source-host";
+      name.textContent = host;
+      const resume = document.createElement("button");
+      resume.type = "button";
+      resume.className = "ghost small-button";
+      resume.textContent = "Resume blocking";
+      resume.addEventListener("click", async () => {
+        resume.disabled = true;
+        const result = await chrome.runtime.sendMessage({ type: "SIMPL_SET_SITE_PAUSED", host, paused: false }).catch(() => null);
+        if (result?.ok) {
+          state.filterMeta = { ...state.filterMeta, pausedSites: result.pausedSites };
+          showToast(`Blocking resumed on ${host}`);
+        }
+        renderAdBlock();
+      });
+      row.append(name, resume);
+      paused.appendChild(row);
     }
+    $("pausedEmpty").hidden = Boolean(meta.pausedSites?.length);
   };
+
+  $("showBlockedCount").addEventListener("change", async (event) => {
+    const enabled = event.currentTarget.checked;
+    const result = await chrome.runtime.sendMessage({ type: "SIMPL_SET_SHOW_BLOCKED_COUNT", enabled }).catch(() => null);
+    if (result?.ok) {
+      state.filterMeta = result;
+    }
+    showToast(enabled ? "Blocked count shown on the icon" : "Blocked count hidden");
+    renderAdBlock();
+  });
 
   $("adblockEnabled").addEventListener("change", async (event) => {
     const input = event.currentTarget;
@@ -709,7 +777,9 @@
     dataMessage.hidden = false;
   };
 
-  exportData.addEventListener("click", () => {
+  const AD_SETTING_KEYS = ["simpl_filter_lists", "simpl_paused_sites", "simpl_show_blocked_count"];
+  exportData.addEventListener("click", async () => {
+    state.adBlockBackup = await chrome.storage.local.get(AD_SETTING_KEYS);
     const blob = new Blob([
       JSON.stringify({
         simplBackup: 2,
@@ -720,7 +790,8 @@
         [YOUTUBE_AD_FILTERS_KEY]: state.youtubeAdFiltersEnabled,
         [YOUTUBE_PREFS_KEY]: state.youtubePrefs,
         [UI_PREFS_KEY]: state.prefs,
-        [STRICT_ADS_KEY]: state.adsEnabled
+        [STRICT_ADS_KEY]: state.adsEnabled,
+        ...state.adBlockBackup
       }, null, 2)
     ], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -754,6 +825,11 @@
       }
       if (data[UI_PREFS_KEY] && typeof data[UI_PREFS_KEY] === "object") {
         next[UI_PREFS_KEY] = { ...UI_PREF_DEFAULTS, ...data[UI_PREFS_KEY] };
+      }
+      for (const key of AD_SETTING_KEYS) {
+        if (data[key] !== undefined) {
+          next[key] = data[key];
+        }
       }
       await storageSet(next);
       if (typeof data[STRICT_ADS_KEY] === "boolean" && data[STRICT_ADS_KEY] !== state.adsEnabled) {
@@ -796,6 +872,9 @@
     if (changes[LOG_KEY]) {
       state.activity = Array.isArray(changes[LOG_KEY].newValue) ? changes[LOG_KEY].newValue : [];
       touched = true;
+    }
+    if (["simpl_filter_lists", "simpl_paused_sites", "simpl_show_blocked_count", "simpl_filter_status"].some((key) => changes[key])) {
+      loadFilterMeta();
     }
     if (changes[STRICT_ADS_KEY]) {
       state.adsEnabled = changes[STRICT_ADS_KEY].newValue !== false;

@@ -159,20 +159,75 @@
 
   // ---------------------------------------------------------------- ad blocking
 
+  const siteCard = document.getElementById("siteCard");
+  const siteToggle = document.getElementById("siteToggle");
+  const siteLabel = document.getElementById("siteLabel");
+  const siteStatus = document.getElementById("siteStatus");
+  let pauseHost = "";
+  let blockedOnPage = null;
+
   const renderAdBlockStatus = (data) => {
     const enabled = data?.enabled !== false;
     adToggle.checked = enabled;
     adToggle.closest(".card").classList.toggle("off", !enabled);
-    adStatus.textContent = enabled ? "Blocking ads and trackers" : "Paused on all websites";
+    const activeLists = (data?.lists || []).filter((list) => list.active).length;
+    adStatus.textContent = enabled
+      ? (activeLists ? `Blocking with ${activeLists} filter list${activeLists === 1 ? "" : "s"}` : "Blocking ads and trackers")
+      : "Paused on all websites";
+
+    siteCard.hidden = !pauseHost || !enabled;
+    if (pauseHost) {
+      const paused = data?.sitePaused === true;
+      siteToggle.checked = !paused;
+      siteCard.classList.toggle("off", paused);
+      siteLabel.textContent = pauseHost;
+      siteStatus.textContent = paused
+        ? "Paused here: nothing is blocked"
+        : blockedOnPage
+          ? `${blockedOnPage} request${blockedOnPage === 1 ? "" : "s"} blocked on this page`
+          : "Filters on for this site";
+    }
   };
 
   const refreshAdBlockStatus = async () => {
     try {
-      renderAdBlockStatus(await sendRuntimeMessage("SIMPL_GET_ADBLOCK_STATUS"));
+      const tab = await getActiveTab().catch(() => null);
+      pauseHost = "";
+      if (tab?.url && /^https?:/.test(tab.url)) {
+        pauseHost = new URL(tab.url).hostname.replace(/^www\./, "");
+        try {
+          const matched = await chrome.declarativeNetRequest.getMatchedRules({ tabId: tab.id });
+          blockedOnPage = matched.rulesMatchedInfo.length;
+        } catch {
+          blockedOnPage = null;
+        }
+      }
+      renderAdBlockStatus(await sendRuntimeMessage("SIMPL_GET_ADBLOCK_STATUS", { host: pauseHost }));
     } catch {
       renderAdBlockStatus({ enabled: true });
     }
   };
+
+  siteToggle.addEventListener("change", async () => {
+    const wanted = siteToggle.checked;
+    siteToggle.disabled = true;
+    try {
+      const result = await sendRuntimeMessage("SIMPL_SET_SITE_PAUSED", { host: pauseHost, paused: !wanted });
+      if (!result?.ok) {
+        throw new Error(result?.error || "Could not change this site.");
+      }
+      renderAdBlockStatus(result);
+      const tab = await getActiveTab().catch(() => null);
+      if (tab?.id) {
+        chrome.tabs.reload(tab.id);
+      }
+    } catch (error) {
+      siteToggle.checked = !wanted;
+      showMessage(error.message || "Could not change this site.");
+    } finally {
+      siteToggle.disabled = false;
+    }
+  });
 
   adToggle.addEventListener("change", async () => {
     const wanted = adToggle.checked;

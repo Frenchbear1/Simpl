@@ -170,19 +170,31 @@
         </section>
 
         <section class="panel">
-          <h2>Where filters run</h2>
-          <label class="setting"><input id="youtubeAdFiltersEnabled" type="checkbox" role="switch"><span><strong>Use ad filters on YouTube</strong><small>Off by default, because YouTube fights blockers. Other websites keep their filters either way.</small></span></label>
-        </section>
-
-        <section class="panel">
           <div class="panel-head">
             <div>
               <h2>Filter lists</h2>
               <p id="filterTotals">Loading…</p>
             </div>
           </div>
-          <div id="filterSources" class="source-list"></div>
-          <p class="hint">Lists are bundled with each Simpl update, so blocking works instantly and nothing is downloaded while you browse.</p>
+          <div id="filterLists" class="filter-lists"></div>
+          <p class="hint" id="filterSources">Lists are bundled with each Simpl update, so blocking works instantly and nothing is downloaded while you browse.</p>
+        </section>
+
+        <section class="panel">
+          <h2>Where filters run</h2>
+          <label class="setting"><input id="showBlockedCount" type="checkbox" role="switch"><span><strong>Show blocked count on the Simpl icon</strong><small>The number of requests blocked on the current page.</small></span></label>
+          <label class="setting"><input id="youtubeAdFiltersEnabled" type="checkbox" role="switch"><span><strong>Use ad filters on YouTube</strong><small>Off by default, because YouTube fights blockers. Simpl still skips and speeds through YouTube ads either way.</small></span></label>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Paused websites</h2>
+              <p>Nothing is blocked or hidden on these sites. Pause a site from the Simpl popup.</p>
+            </div>
+          </div>
+          <div id="pausedSites" class="source-list"></div>
+          <p class="hint" id="pausedEmpty">No paused websites.</p>
         </section>
       </div>
     </section>

@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Simpl",
-  "version": "1.19.1",
+  "version": "1.20.0",
   "minimum_chrome_version": "121",
-  "description": "Hide page elements, block ads with bundled community filter lists, and change any website with your own AI.",
+  "description": "Block ads, trackers and annoyances with community filter lists, hide any page element, and change any website with your own AI.",
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -24,9 +24,29 @@
   "declarative_net_request": {
     "rule_resources": [
       {
-        "id": "simpl_filters_primary",
+        "id": "simpl_ads",
         "enabled": true,
-        "path": "rules/network-primary.json"
+        "path": "rules/dnr/ads.json"
+      },
+      {
+        "id": "simpl_privacy",
+        "enabled": true,
+        "path": "rules/dnr/privacy.json"
+      },
+      {
+        "id": "simpl_security",
+        "enabled": true,
+        "path": "rules/dnr/security.json"
+      },
+      {
+        "id": "simpl_cookies",
+        "enabled": false,
+        "path": "rules/dnr/cookies.json"
+      },
+      {
+        "id": "simpl_annoyances",
+        "enabled": false,
+        "path": "rules/dnr/annoyances.json"
       }
     ]
   },
@@ -73,7 +93,9 @@
       "js": [
         "cosmetic.js"
       ],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
     },
     {
       "matches": [
@@ -126,5 +148,16 @@
       },
       "description": "Open the AI website modification panel"
     }
-  }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "resources/*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ],
+      "use_dynamic_url": false
+    }
+  ]
 }

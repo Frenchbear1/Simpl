@@ -2216,3 +2216,13 @@ kbd {
   color: #64748b;
   font-size: 12px;
 }
+
+.filter-lists {
+  display: grid;
+  gap: 2px;
+}
+
+.source-host {
+  color: var(--ink);
+  font-weight: 650;
+}
