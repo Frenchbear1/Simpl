@@ -85,10 +85,11 @@
   const route = () => {
     const raw = decodeURIComponent(location.hash.slice(1));
     const [name, arg] = raw.split("=");
-    const tab = ["hidden", "ai", "presets", "sync"].includes(name) ? name : "hidden";
+    const tab = panels.some((panel) => panel.dataset.panel === name) ? name : "overview";
     for (const link of tabs) link.classList.toggle("active", link.dataset.tab === tab);
     for (const panel of panels) panel.hidden = panel.dataset.panel !== tab;
-    $("hiddenTopActions").hidden = tab !== "hidden";
+    window.scrollTo({ top: 0 });
+    document.dispatchEvent(new CustomEvent("simpl-options-route", { detail: { tab } }));
     if (tab === "presets" && arg !== undefined) {
       $("presetSearch").value = arg;
       renderPresets();
