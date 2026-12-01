@@ -466,6 +466,7 @@
     $("setTextSnippets").checked = state.settings.includeTextSnippets !== false;
     $("setScanDetail").value = state.settings.scanDetail || "standard";
     $("setChromePresetSync").checked = state.settings.syncPresetsWithChrome !== false;
+    $("setChromeHiddenSync").checked = state.settings.syncHiddenWithChrome !== false;
     $("clientIdInput").value = state.settings.googleClientId || "";
   };
 
@@ -482,13 +483,13 @@
       const status = await send("SIMPL_AI_JS_RUNNER_STATUS");
       const text = $("jsRunnerText");
       if (status.ready) {
-        text.textContent = "Full mode: JavaScript changes run on every site, including sites with strict security policies.";
+        text.textContent = "On: JavaScript changes run on every site, through Chrome's user scripts.";
         $("enableUserScripts").hidden = true;
         $("userScriptsSteps").hidden = true;
       } else {
         text.textContent = status.granted
           ? "Almost there: Chrome still needs “Allow user scripts” turned on for Simpl."
-          : "Compatible mode: JavaScript changes work on most sites. A few sites with strict security policies block them; full mode fixes that.";
+          : "JavaScript changes are off. Simpl still changes pages with styles and its built-in actions, which covers most requests. Turn on user scripts to let presets run JavaScript too.";
         $("enableUserScripts").hidden = status.granted;
         $("userScriptsSteps").hidden = !status.granted;
         if (!document.hidden && !$("tab-ai").hidden) jsRunnerTimer = setTimeout(() => refreshJsRunner().catch(() => {}), 4000);
@@ -862,6 +863,15 @@
         ? `Your presets (${Math.round(size / 1024)} KB) are too big for Chrome Sync. Connect Google Drive to sync them.`
         : `${count} preset${count === 1 ? "" : "s"}, ${Math.round(size / 1024)} KB of ${Math.round(budget / 1024)} KB${meta?.updatedAt ? ` · synced ${formatDate(meta.updatedAt)}` : ""}.`;
 
+    const hidden = await send("SIMPL_SITES_SYNC_STATUS").catch(() => null);
+    $("hiddenSyncText").textContent = state.settings.syncHiddenWithChrome === false
+      ? "Hidden elements stay on this computer."
+      : !hidden
+        ? ""
+        : hidden.overflow
+          ? `You have too many hidden elements (${Math.round((hidden.size || 0) / 1024)} KB) for the space Chrome Sync has left. They stay on this computer until some are removed.`
+          : `${hidden.size ? `${Math.round(hidden.size / 1024)} KB synced` : "Nothing synced yet"}${hidden.names === false ? " (without names, to fit)" : ""}${hidden.updatedAt ? ` · ${formatDate(hidden.updatedAt)}` : ""}.`;
+
     const drive = status.drive || {};
     $("driveConnected").hidden = !drive.connected;
     $("driveDisconnected").hidden = Boolean(drive.connected);
@@ -880,6 +890,12 @@
     $("keySyncUnlock").hidden = on || !status.encryptedKeys;
     $("keySyncOff").hidden = on || status.encryptedKeys;
   };
+
+  $("setChromeHiddenSync").addEventListener("change", async () => {
+    await saveSettings({ syncHiddenWithChrome: $("setChromeHiddenSync").checked });
+    await send("SIMPL_SITES_SYNC_NOW").catch(() => {});
+    refreshSync().catch(() => {});
+  });
 
   $("setChromePresetSync").addEventListener("change", async () => {
     await saveSettings({ syncPresetsWithChrome: $("setChromePresetSync").checked });

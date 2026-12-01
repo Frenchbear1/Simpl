@@ -1,0 +1,35 @@
+name: Tests
+
+# Runs Simpl's checks on every push and pull request, so a bad change or a bad
+# filter-list rebuild is caught before it reaches the store.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.52.0
+          npx playwright install --with-deps chromium
+      - name: Unit tests
+        run: |
+          node tools/test-ai.mjs
+          node tools/test-sites-sync.mjs
+      - name: Extension checks
+        run: node tools/verify-extension.mjs
+      - name: End-to-end tests
+        run: |
+          node tools/e2e-adblock.mjs
+          node tools/e2e-ai.mjs
+          node tools/e2e-names.mjs
+          node tools/e2e-menu-sync.mjs

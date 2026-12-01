@@ -1,0 +1,75 @@
+# Chrome Web Store listing
+
+Copy-paste text for the Simpl listing in the developer dashboard. Keep it in step with what ships.
+
+## Category
+
+**Privacy & Security.** Simpl's biggest draw is ad, tracker and malware blocking, and that is where people browsing for an ad blocker look. Productivity would also fit (hiding distractions, AI changes), but it is a far more crowded category for a smaller share of what Simpl does. "Workflow & Planning" doesn't describe Simpl.
+
+## Summary (132 characters max)
+
+> Block ads and trackers, hide anything on any page, and reshape websites with plain-English AI. Fast, private, no account needed.
+
+(128 characters)
+
+## Description
+
+> Simpl cleans up the web your way. Block ads, hide the parts of pages you never want to see, and change any website by describing what you want.
+>
+> BLOCK ADS, TRACKERS AND SCAMS
+> • Built on trusted community lists: EasyList, EasyPrivacy, uBlock Origin filters and AdGuard filters
+> • Blocks ads, tracking scripts, tracking parameters in links, and known malware and scam sites
+> • Optional lists for cookie banners and annoyances like newsletter pop-ups and chat widgets
+> • Pause blocking on any site with one switch
+> • Lists ship inside Simpl, so blocking starts instantly and nothing is downloaded while you browse
+>
+> HIDE ANYTHING, PERMANENTLY
+> • Press Alt+Shift+H, or right-click anything and choose "Hide this element"
+> • Simpl remembers it, so it stays gone every time you come back
+> • Minimize instead of hide: fold a section into a small bar you can open when you need it
+> • Every hidden part gets a plain-English name, so you can find it and bring it back later
+> • Your hidden elements sync to your other computers through Chrome
+>
+> CHANGE ANY WEBSITE WITH AI
+> • Describe a change in plain English: "make the text bigger", "remove the sidebar", "dark mode for this site"
+> • Preview it live, undo it exactly, refine it, and save it to apply automatically on every visit
+> • Right-click any element and choose "Change this with AI"
+> • Bring your own AI: Google Gemini, Groq, OpenRouter (free models available) or Ollama on your own computer
+> • If a site changes and a saved change stops working, Simpl can repair it for you
+>
+> A BETTER YOUTUBE
+> • Watch videos in a large preview without leaving the page
+> • Set your default speed, quality and caption style
+> • Skips and speeds through YouTube ads
+>
+> PRIVATE BY DESIGN
+> • No account, no analytics, no tracking
+> • Simpl has no servers. Your settings stay in your browser, and page content only goes to the AI provider you choose, when you ask
+> • Privacy policy: https://github.com/Frenchbear1/simpl/blob/main/PRIVACY.md
+>
+> Simpl is free. Filter lists are © their authors and used under the GNU GPL v3.
+
+## Privacy practices tab
+
+**Single purpose:** Simpl gives users control over what they see on web pages: it blocks ads and trackers, hides or minimizes page elements the user picks, and applies page changes the user describes.
+
+**Permission justifications**
+
+| Permission | Why |
+| --- | --- |
+| Host permissions (all sites) | Ad blocking, element hiding and saved AI changes must run on whatever site the user visits. |
+| declarativeNetRequest | Blocks ad, tracker and malware requests using the bundled filter lists. |
+| scripting | Applies cosmetic filters, hidden elements and AI changes in pages already open, and reads the page structure for AI Modify when the user asks. |
+| storage, unlimitedStorage | Stores hidden elements, settings, presets and the bundled filter data locally. |
+| activeTab | Acts on the current tab from the toolbar popup and keyboard shortcuts. |
+| contextMenus | Adds "Hide this element", "Minimize this element" and "Change this with AI" to the right-click menu. |
+| sidePanel | Shows the AI Modify panel. |
+| alarms | Schedules the optional Google Drive sync. |
+| userScripts (optional) | Runs JavaScript that is part of a change the user asked for and reviewed, only after the user enables "Allow user scripts". |
+| identity (optional) | Signs in to Google only if the user connects Google Drive sync. |
+
+**Remote code:** No. All extension code ships in the package. JavaScript written for a user's own requested page change runs only through the chrome.userScripts API after the user enables it.
+
+**Data usage disclosures:** tick **Website content** (sent to the user's chosen AI provider only when they use AI Modify). Tick nothing else. Certify that data is not sold, not used for unrelated purposes and not used for creditworthiness.
+
+**Privacy policy URL:** https://github.com/Frenchbear1/simpl/blob/main/PRIVACY.md

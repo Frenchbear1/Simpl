@@ -232,7 +232,7 @@
   const jsRunnerStatus = async () => {
     const granted = await chrome.permissions.contains({ permissions: ["userScripts"] }).catch(() => false);
     const ready = await userScriptsReady();
-    return { granted, ready, mode: ready ? "full" : "compatible" };
+    return { granted, ready, mode: ready ? "full" : "off" };
   };
 
   const wrapCode = (code) => `(async () => {\n${code}\n})().then(
@@ -255,33 +255,18 @@
         if (result?.result) return { ...result.result, via: "userScripts" };
         return { ok: true, value: null, via: "userScripts" };
       } catch (error) {
-        // fall through to the compatible runner
-        console.warn("Simpl: userScripts.execute failed", error);
+        return { ok: false, error: String(error?.message || error).slice(0, 300), via: "userScripts" };
       }
     }
-    const [injection] = await chrome.scripting.executeScript({
-      target: { tabId },
-      world: "MAIN",
-      args: [wrapped],
-      func: (source) => {
-        try {
-          // Indirect eval in the page world; blocked on sites with a strict CSP.
-          return (0, eval)(source);
-        } catch (error) {
-          const message = String(error?.message || error);
-          return {
-            ok: false,
-            csp: /unsafe-eval|Content Security Policy|EvalError|Trusted ?Type/i.test(message) || error?.name === "EvalError",
-            error: message.slice(0, 300)
-          };
-        }
-      }
-    });
-    const result = injection?.result || { ok: false, error: "The script returned nothing." };
-    if (result.csp) {
-      result.error = "This site blocks injected scripts. Turn on “Allow user scripts” for Simpl at chrome://extensions to run JavaScript here, or ask for a CSS-only change.";
-    }
-    return { ...result, via: "page" };
+    // AI-written code only ever runs through chrome.userScripts, the API Chrome
+    // provides for code the user asked for. There is deliberately no eval
+    // fallback: Chrome Web Store policy forbids running code the extension
+    // didn't ship with any other way.
+    return {
+      ok: false,
+      needsUserScripts: true,
+      error: "JavaScript changes need “Allow user scripts” turned on for Simpl. Open Settings → AI → JavaScript runner, or ask for a change that doesn't need JavaScript."
+    };
   };
 
   // ------------------------------------------------------------ prompt
@@ -397,8 +382,11 @@ Rules:
     persist: plan.persist
   }, null, 1);
 
-  const buildUserPrompt = ({ request, scan, budget, mode, previousPlan, feedback, report, diagnosis, preset, sitePresets }) => {
+  const buildUserPrompt = ({ request, scan, budget, mode, previousPlan, feedback, report, diagnosis, preset, sitePresets, jsAvailable = true }) => {
     const parts = [];
+    if (!jsAvailable) {
+      parts.push("# Constraint\nJavaScript cannot run for this user. Leave \"js\" and \"undoJs\" empty and do everything with \"actions\" and \"css\".\n");
+    }
     if (mode === "repair") {
       parts.push(`# Task: repair a saved preset\nThe website changed and this saved Simpl preset no longer works fully. Keep the same intent and behaviour, update selectors/code to match the page as it is now. Keep the title unless it is wrong.\n\nOriginal request: ${preset?.request || preset?.title}\n\nCurrent preset:\n${planToText(preset)}\n\nWhich selectors still match (count of elements):\n${listBlock(diagnosis)}\n${preset?.lastError ? `\nLast error: ${preset.lastError}\n` : ""}`);
     } else {
@@ -463,7 +451,9 @@ Rules:
       ].filter(Boolean).join(" ");
       scan = AI.focusScan(scan, focusText, { maxOutlineChars: Math.round(limits.chars * 0.35) });
     }
+    const jsAvailable = settings.allowJavaScript !== false && await userScriptsReady();
     const user = buildUserPrompt({
+      jsAvailable,
       request: message.request,
       scan,
       budget: limits.chars,

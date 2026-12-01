@@ -815,6 +815,14 @@
       : "";
   };
 
+  // "Change this with AI…" from the right-click menu focuses the request on that element.
+  const applyElementFocus = (focus) => {
+    const element = focus?.element;
+    if (!element?.selector) return;
+    setFocus([{ selector: element.selector, label: element.label || element.selector }]);
+    els.requestInput.focus();
+  };
+
   const pickedItems = () => [...state.picked.entries()].map(([selector, label]) => ({ selector, label }));
 
   // ------------------------------------------------------------ wiring
@@ -914,6 +922,7 @@
     if ((area === "local" && changes[KEYS.providers]) || (area === "sync" && changes[KEYS.settings])) refreshProvider().catch(() => {});
     if (area === "session" && changes.simpl_ai_panel_focus?.newValue) {
       state.focusPresetId = changes.simpl_ai_panel_focus.newValue.presetId || "";
+      applyElementFocus(changes.simpl_ai_panel_focus.newValue);
       refreshTab().catch(() => {});
     }
   });
@@ -921,7 +930,10 @@
   const init = async () => {
     try {
       const focus = (await chrome.storage.session.get("simpl_ai_panel_focus")).simpl_ai_panel_focus;
-      if (focus && Date.now() - focus.at < 30000) state.focusPresetId = focus.presetId || "";
+      if (focus && Date.now() - focus.at < 30000) {
+        state.focusPresetId = focus.presetId || "";
+        applyElementFocus(focus);
+      }
     } catch {
       // session storage unavailable
     }

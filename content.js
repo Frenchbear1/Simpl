@@ -130,6 +130,7 @@
       if (extensionListenersRegistered) {
         chrome.runtime.onMessage.removeListener(onRuntimeMessage);
         chrome.storage.onChanged.removeListener(onStorageChanged);
+        document.removeEventListener("contextmenu", onContextMenu, true);
       }
     } catch {
       // The listener bridge may already be gone.
@@ -2543,6 +2544,17 @@ ${youtubeAdSelectors.join(",\n")} {
     undoCount: state.undoStack.length
   });
 
+  // Remembered on every right-click so the context menu items know what to act on.
+  let lastContextTarget = null;
+  const onContextMenu = (event) => {
+    const element = event.composedPath?.()[0] || event.target;
+    lastContextTarget = element instanceof Element ? element : element?.parentElement || null;
+  };
+  const contextTarget = () =>
+    lastContextTarget && lastContextTarget.isConnected && lastContextTarget !== document.documentElement && lastContextTarget !== document.body
+      ? lastContextTarget
+      : null;
+
   const onRuntimeMessage = (message, _sender, sendResponse) => {
     if (!message || typeof message.type !== "string") {
       return false;
@@ -2566,6 +2578,29 @@ ${youtubeAdSelectors.join(",\n")} {
     if (message.type === "DH_CLEAR_SITE_RULES") {
       respondWithStatus(clearCurrentSite(), sendResponse);
       return true;
+    }
+
+    // Right-click menu: act on the element the menu was opened on.
+    if (message.type === "DH_CONTEXT_HIDE") {
+      const target = contextTarget();
+      if (!target) {
+        safeSendResponse(sendResponse, { ...getStatus(), ok: false });
+        return false;
+      }
+      respondWithStatus(hideElement(target, message.mode === "minimize" ? "minimize" : "hide").then(() => getStatus()), sendResponse);
+      return true;
+    }
+
+    if (message.type === "DH_CONTEXT_DESCRIBE") {
+      const target = contextTarget();
+      const selector = target ? buildSelector(resolveRemovalTarget(target)) : "";
+      if (!target || !sanitizeSelector(selector)) {
+        safeSendResponse(sendResponse, { ok: false });
+        return false;
+      }
+      const naming = nameElement(target, selectorMatches(selector).length || 1);
+      safeSendResponse(sendResponse, { ok: true, selector, label: naming.name || describeElement(target) });
+      return false;
     }
 
     return false;
@@ -2604,6 +2639,7 @@ ${youtubeAdSelectors.join(",\n")} {
     if (extensionContextIsValid()) {
       chrome.runtime.onMessage.addListener(onRuntimeMessage);
       chrome.storage.onChanged.addListener(onStorageChanged);
+      document.addEventListener("contextmenu", onContextMenu, true);
       extensionListenersRegistered = true;
       window.addEventListener("simpl-extension-reinject", markExtensionContextInvalidated);
       extensionReinjectListenerRegistered = true;

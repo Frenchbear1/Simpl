@@ -1,0 +1,91 @@
+name: Update filter lists
+
+# Every Monday, rebuilds the bundled filter lists from EasyList, AdGuard and
+# uBlock Origin, checks them in a real Chromium, and if anything changed,
+# bumps the patch version, pushes to main and publishes a store-ready zip as a
+# GitHub release. Uploading that zip to the Chrome Web Store stays manual.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-filter-lists
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.52.0
+          npx playwright install --with-deps chromium
+
+      - name: Rebuild lists
+        run: node tools/build-filter-lists.mjs
+
+      # Chrome silently refuses to load the extension if one regex is over its
+      # memory budget. check-regexes records rejects; rebuild once to drop them.
+      - name: Drop regexes Chrome rejects
+        run: |
+          cp tools/unsupported-regexes.json /tmp/known.json
+          node tools/check-regexes.mjs
+          if ! cmp -s tools/unsupported-regexes.json /tmp/known.json; then
+            node tools/build-filter-lists.mjs
+            node tools/check-regexes.mjs
+          fi
+
+      - name: Anything new?
+        id: diff
+        run: |
+          if git status --porcelain -- rules licenses tools/unsupported-regexes.json \
+              | grep -v 'rules/filter-metadata.json' | grep -q .; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Filter lists are unchanged."
+          fi
+
+      - name: Check the rebuilt extension
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          node tools/test-ai.mjs
+          node tools/test-sites-sync.mjs
+          node tools/verify-extension.mjs
+          node tools/e2e-adblock.mjs
+
+      - name: Bump version, push to main, publish release
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            const v = m.version.split(".").map(Number);
+            v[2] += 1;
+            m.version = v.join(".");
+            fs.writeFileSync("manifest.json", JSON.stringify(m, null, 2) + "\n");
+            process.stdout.write(m.version);
+          ')
+          node tools/build-store-zip.mjs
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add manifest.json rules licenses tools/unsupported-regexes.json
+          git commit -m "Weekly filter list update ($version)"
+          git push origin HEAD:main
+          gh release create "v$version" "dist/simpl-$version.zip" \
+            --target main \
+            --title "Simpl $version" \
+            --notes "Weekly filter list update. Upload simpl-$version.zip in the Chrome Web Store developer dashboard to ship it."

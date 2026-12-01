@@ -268,19 +268,21 @@ const main = async () => {
     assert.ok(repaired.repairedAt);
     console.log("✓ AI repair sees broken selectors and saves a fix with version history");
 
-    // JavaScript plan runs in the page world (site globals reachable) and undoes
+    // AI JavaScript only runs through chrome.userScripts. Without "Allow user
+    // scripts" it must not run at all (no eval fallback), and the panel says why.
     nextPlan = JS_PLAN;
     await panel.fill("#requestInput", "Mark the page");
     await panel.click("#generateButton");
     await panel.waitForFunction(() => document.getElementById("resultTitle").textContent === "Mark page", null, { timeout: 20000 });
     assert.equal(await panel.isVisible("#jsNotice"), true, "JavaScript notice shown");
+    assert.match(JSON.stringify(chatRequests.at(-1)), /JavaScript cannot run for this user/, "AI is told to avoid JavaScript");
     await panel.click("#previewButton");
     await panel.waitForSelector("#appliedRow:not([hidden])");
-    assert.equal(await page.evaluate(() => document.body.dataset.marked), "yes");
+    assert.equal(await page.evaluate(() => document.body.dataset.marked), undefined, "JavaScript must not run without user scripts");
+    assert.match(await panel.textContent("#applyReport"), /Allow user scripts/);
     await panel.click("#undoPreview");
     await page.waitForTimeout(300);
-    assert.equal(await page.evaluate(() => document.body.dataset.marked), undefined);
-    console.log("✓ JavaScript changes run in the page world and undo via undoJs");
+    console.log("✓ AI JavaScript never runs without user scripts (no eval fallback)");
 
     // Clickable scan: list pop-ups, pick one, ask the AI to remove just that
     nextPlan = { ...PLAN, title: "Remove cookie banner", actions: [{ type: "hide", selector: ".cookie-banner" }], css: "" };

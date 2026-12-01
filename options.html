@@ -388,7 +388,7 @@
           <section class="panel">
             <h2>JavaScript runner</h2>
             <p id="jsRunnerText" class="hint">Checking…</p>
-            <button id="enableUserScripts" type="button" hidden>Enable full JavaScript mode</button>
+            <button id="enableUserScripts" type="button" hidden>Turn on JavaScript changes</button>
             <ol id="userScriptsSteps" class="numbered small" hidden>
               <li>Open <code>chrome://extensions</code> and click <strong>Details</strong> on Simpl.</li>
               <li>Turn on <strong>Allow user scripts</strong> (older Chrome: turn on Developer mode).</li>
@@ -437,16 +437,18 @@
       <div class="page-title">
         <div>
           <h1>Sync</h1>
-          <p>Keep your AI settings and presets on every computer.</p>
+          <p>Keep your hidden elements, AI settings and presets on every computer.</p>
         </div>
       </div>
       <div class="sync-grid">
         <section class="panel">
           <h2>Chrome Sync</h2>
-          <p>Your AI settings (provider, model and behaviour) always follow your Chrome profile. Presets can too, while they fit in Chrome's small sync space.</p>
+          <p>Your AI settings (provider, model and behaviour) always follow your Chrome profile. Hidden elements and presets can too, while they fit in Chrome's small sync space.</p>
           <label class="setting"><input role="switch" id="setChromePresetSync" type="checkbox"><span><strong>Sync presets with Chrome Sync</strong><small>Up to about 90 KB of presets. Use Google Drive below for bigger collections.</small></span></label>
           <div class="meter"><span id="chromeMeter"></span></div>
           <p id="chromeSyncText" class="hint"></p>
+          <label class="setting"><input role="switch" id="setChromeHiddenSync" type="checkbox"><span><strong>Sync hidden elements with Chrome Sync</strong><small>Everything you hide or minimize shows up hidden on your other computers too.</small></span></label>
+          <p id="hiddenSyncText" class="hint"></p>
         </section>
 
         <section class="panel">

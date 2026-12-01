@@ -20,6 +20,8 @@ const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "u
 // What ships. Top-level files by extension, plus these folders in full.
 const TOP_LEVEL_EXTENSIONS = new Set([".json", ".js", ".css", ".html", ".md"]);
 const INCLUDE_DIRS = ["icons", "licenses", "resources", "rules"];
+// Docs for the developer, not the extension.
+const EXCLUDE_FILES = new Set(["STORE_LISTING.md"]);
 
 function walk(dir) {
   const out = [];
@@ -34,7 +36,7 @@ function walk(dir) {
 
 const files = [];
 for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-  if (entry.isFile() && TOP_LEVEL_EXTENSIONS.has(path.extname(entry.name)) && !entry.name.startsWith(".")) {
+  if (entry.isFile() && TOP_LEVEL_EXTENSIONS.has(path.extname(entry.name)) && !entry.name.startsWith(".") && !EXCLUDE_FILES.has(entry.name)) {
     files.push(entry.name);
   }
 }

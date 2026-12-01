@@ -8,7 +8,7 @@ import vm from "node:vm";
 import assert from "node:assert/strict";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const context = vm.createContext({ URL, console, Date, Math, JSON });
+const context = vm.createContext({ URL, console, Date, Math, JSON, TextEncoder });
 context.globalThis = context;
 for (const file of ["ai-shared.js", "ai-providers.js"]) {
   vm.runInContext(readFileSync(join(ROOT, file), "utf8"), context, { filename: file });

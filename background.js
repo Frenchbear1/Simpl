@@ -2,6 +2,8 @@
 importScripts("ai-shared.js", "ai-providers.js", "ai-crypto.js", "ai-background.js");
 // Ad blocking (filter lists, scriptlets, cosmetic filters) lives in adblock-background.js.
 importScripts("adblock-background.js");
+// Hidden elements follow the user's Chrome profile through Chrome Sync.
+importScripts("sites-sync.js");
 
 (() => {
   "use strict";
@@ -91,6 +93,10 @@ importScripts("adblock-background.js");
       return { ok: true };
     }
 
+    if (message?.type?.startsWith?.("SIMPL_SITES_SYNC_")) {
+      return self.SimplSitesSync.handleMessage(message, sender);
+    }
+
     return self.SimplAdblock.handleMessage(message, sender);
   };
 
@@ -102,6 +108,63 @@ importScripts("adblock-background.js");
     const tab = await getActiveTab();
     await sendMessage(tab, "DH_TOGGLE_PICKER");
   });
+
+  // ------------------------------------------------------------ right-click menu
+
+  const MENU_CONTEXTS = ["page", "frame", "link", "image", "video", "audio", "selection", "editable"];
+  const MENU_PATTERNS = ["http://*/*", "https://*/*"];
+
+  const createContextMenus = () => {
+    if (!chrome.contextMenus) return;
+    chrome.contextMenus.removeAll(() => {
+      void chrome.runtime.lastError;
+      const items = [
+        { id: "simpl-hide", title: "Hide this element" },
+        { id: "simpl-minimize", title: "Minimize this element" },
+        { id: "simpl-sep", type: "separator" },
+        { id: "simpl-ai", title: "Change this with AI…" }
+      ];
+      for (const item of items) {
+        chrome.contextMenus.create({ ...item, contexts: MENU_CONTEXTS, documentUrlPatterns: MENU_PATTERNS }, () => void chrome.runtime.lastError);
+      }
+    });
+  };
+
+  // The content script may not be in tabs opened before Simpl was installed or updated.
+  const sendToTop = async (tabId, message) => {
+    try {
+      return await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    } catch {
+      await injectContent(tabId);
+      return null; // the new script missed the right-click, so it can't know the element
+    }
+  };
+
+  chrome.contextMenus?.onClicked.addListener((info, tab) => {
+    if (!tab?.id || !editableUrl(tab.url)) return;
+    if (info.menuItemId === "simpl-ai") {
+      // sidePanel.open must run inside the click's user gesture, before any await.
+      chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+      (async () => {
+        const described = await sendToTop(tab.id, { type: "DH_CONTEXT_DESCRIBE" });
+        await chrome.storage.session.set({
+          simpl_ai_panel_focus: {
+            presetId: "",
+            at: Date.now(),
+            tabId: tab.id,
+            element: described?.ok ? { selector: described.selector, label: described.label } : null
+          }
+        });
+      })().catch(() => {});
+      return;
+    }
+    if (info.menuItemId === "simpl-hide" || info.menuItemId === "simpl-minimize") {
+      sendToTop(tab.id, { type: "DH_CONTEXT_HIDE", mode: info.menuItemId === "simpl-minimize" ? "minimize" : "hide" }).catch(() => {});
+    }
+  });
+
+  chrome.runtime.onInstalled.addListener(createContextMenus);
+  chrome.runtime.onStartup.addListener(createContextMenus);
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (typeof message?.type === "string" && message.type.startsWith("SIMPL_AI_")) {

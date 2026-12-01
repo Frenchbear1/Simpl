@@ -1,0 +1,41 @@
+# Simpl privacy policy
+
+_Last updated: December 1, 2026_
+
+Simpl is a browser extension that hides parts of web pages, blocks ads and trackers, and lets you change websites with an AI service you choose. Simpl has no servers of its own. The developer does not collect, receive, sell or share any of your data.
+
+## What stays on your computer
+
+- **Hidden and minimized elements**, the sites they belong to, and Simpl's activity log.
+- **Ad-blocking settings**: which filter lists are on, paused sites and the blocked-request count. Filter lists ship inside the extension; nothing is downloaded while you browse, and the pages you visit are never reported anywhere.
+- **AI presets**, AI request history and your **AI provider keys**. Keys are stored in Chrome's local extension storage and are only sent to the provider they belong to.
+- **YouTube viewer preferences** such as playback speed and caption size.
+
+## What leaves your computer, and only when you ask
+
+**AI Modify.** When you ask Simpl to change a page, or to name a hidden element with AI, Simpl sends your request and a description of the relevant parts of the page to the AI provider you set up: Google Gemini, Groq, OpenRouter, or Ollama running on your own computer. By default only the parts of the page that match your request are sent. Simpl never includes form fields or passwords, and masks email addresses and long numbers. That provider handles the data under its own privacy policy:
+
+- Google Gemini API: https://ai.google.dev/gemini-api/terms
+- Groq: https://groq.com/privacy-policy/
+- OpenRouter: https://openrouter.ai/privacy
+- Ollama runs locally and sends nothing off your computer.
+
+Nothing is sent to an AI provider until you have added a key and made a request.
+
+**Chrome Sync.** If you are signed in to Chrome with sync on, Simpl stores your AI settings, and (unless you turn them off in Settings → Sync) your hidden elements and AI presets in Chrome Sync, so they appear on your other computers. Chrome Sync is operated by Google under the Google Privacy Policy. API keys are only synced if you turn on encrypted key sync, which encrypts them on your computer with a passphrase that is never stored or synced.
+
+**Google Drive (optional).** If you connect a Google account in Settings → Sync, Simpl stores a copy of your presets and settings in a hidden app folder in your Google Drive (the `drive.appdata` scope). Simpl cannot see any of your other Drive files. You can disconnect at any time, which deletes that copy.
+
+## What Simpl never does
+
+- No analytics, telemetry, crash reporting or advertising IDs.
+- No selling or sharing of data, and no use of data for anything other than the features above.
+- No reading of your browsing history. Simpl looks at a page only to run the features you use on it.
+
+## Your control
+
+Everything Simpl stores can be viewed, exported and deleted from its Settings page. Removing the extension deletes all of its local data. Synced data can be cleared by turning sync off in Simpl's settings or by clearing Chrome Sync data in your Google account.
+
+## Changes and contact
+
+If this policy changes, the new version will be posted here with a new date. Questions: https://github.com/Frenchbear1/simpl/issues

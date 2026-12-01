@@ -48,6 +48,7 @@
     contextMode: "focused", // "focused" sends only the relevant parts of the page, "full" sends the whole scan
     includeTextSnippets: true,
     syncPresetsWithChrome: true,
+    syncHiddenWithChrome: true,
     syncKeysEncrypted: false,
     googleClientId: "",
     updatedAt: ""
@@ -698,10 +699,17 @@
   };
 
   // Splits a string into Chrome Sync-sized pieces (8 KB per item limit, keys included).
+  // Chrome counts each item as its JSON encoding, where quotes and backslashes
+  // grow, so a piece is shortened until its encoded size fits.
   const chunkString = (text, size = 7000) => {
+    const encodedSize = (piece) => new TextEncoder().encode(JSON.stringify(piece)).length;
     const chunks = [];
-    for (let i = 0; i < text.length; i += size) {
-      chunks.push(text.slice(i, i + size));
+    let start = 0;
+    while (start < text.length) {
+      let length = Math.min(size, text.length - start);
+      while (length > 1 && encodedSize(text.slice(start, start + length)) > size) length = Math.floor(length * 0.85);
+      chunks.push(text.slice(start, start + length));
+      start += length;
     }
     return chunks;
   };

@@ -35,8 +35,7 @@ Safety rules applied to every plan, whatever the model says: `on*` attributes, `
 
 ## JavaScript runner
 
-* **Full mode:** `chrome.userScripts.execute` in the page's main world, which works on every site. Needs the optional `userScripts` permission and the user turning on “Allow user scripts” for Simpl in `chrome://extensions` (Settings → AI explains this).
-* **Compatible mode (default):** `chrome.scripting.executeScript` in the main world. Works on most sites; sites with a strict CSP block it and the panel says how to switch to full mode.
+AI-written JavaScript runs only through `chrome.userScripts.execute` in the page's main world, which works on every site. It needs the optional `userScripts` permission and the user turning on “Allow user scripts” for Simpl in `chrome://extensions` (Settings → AI explains this). Until then JavaScript is off: the AI is told to use only actions and CSS, and any `js` in an older preset is skipped with a message. There is deliberately no `eval` fallback, because Chrome Web Store policy forbids running code the extension didn't ship with outside the user scripts API.
 
 ## Sync
 
