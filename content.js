@@ -45,6 +45,8 @@
     pickerActive: false,
     hoverElement: null,
     hoverStack: [],
+    hoverBase: null,
+    hoverDeep: false,
     hoverIndex: 0,
     defaultHoverIndex: 0,
     preferredDepth: null,
@@ -364,6 +366,28 @@
     }
   };
 
+  // Measures each element once, then sorts smallest first (inner before outer).
+  const sortByArea = (elements) => {
+    const areas = new Map();
+    for (const element of elements) {
+      const rect = element.getBoundingClientRect();
+      areas.set(element, rect.width * rect.height);
+    }
+    return elements.sort((a, b) => {
+      const areaDelta = areas.get(a) - areas.get(b);
+      if (areaDelta !== 0) {
+        return areaDelta;
+      }
+      if (a !== b && a.contains(b)) {
+        return 1;
+      }
+      if (a !== b && b.contains(a)) {
+        return -1;
+      }
+      return 0;
+    });
+  };
+
   const collectDescendantsAtPoint = (root, x, y) => {
     const matches = [];
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
@@ -388,11 +412,7 @@
       node = walker.nextNode();
     }
 
-    return matches.sort((a, b) => {
-      const aRect = a.getBoundingClientRect();
-      const bRect = b.getBoundingClientRect();
-      return (aRect.width * aRect.height) - (bRect.width * bRect.height);
-    });
+    return sortByArea(matches);
   };
 
   const collectVisualDescendants = (root) => {
@@ -422,17 +442,15 @@
       "[class*='ad-' i]"
     ].join(",");
 
-    return Array.from(root.querySelectorAll(selector))
-      .filter(isSelectableElement)
-      .sort((a, b) => {
-        const aRect = a.getBoundingClientRect();
-        const bRect = b.getBoundingClientRect();
-        return (aRect.width * aRect.height) - (bRect.width * bRect.height);
-      })
-      .slice(0, 60);
+    return sortByArea(Array.from(root.querySelectorAll(selector)).filter(isSelectableElement)).slice(0, 60);
   };
 
-  const collectElementStack = (element, x = state.pointerX, y = state.pointerY) => {
+  // The quick stack (what's under the pointer plus its parents) is enough to
+  // highlight while the mouse moves. The deep stack, which also searches
+  // inside elements for smaller targets, is only built when the user asks for
+  // Smaller/Larger, because walking subtrees on every mouse move made the
+  // picker lag on big pages.
+  const collectElementStack = (element, x = state.pointerX, y = state.pointerY, deep = false) => {
     const stack = [];
     const seen = new Set();
     const pointIsKnown = Number.isFinite(x) && Number.isFinite(y);
@@ -444,6 +462,11 @@
           continue;
         }
         addElementAndParents(stack, seen, pointElement);
+      }
+
+      if (!deep) {
+        addElementAndParents(stack, seen, element);
+        return sortByArea(stack);
       }
 
       for (const pointElement of pointElements.slice(0, 5)) {
@@ -462,28 +485,13 @@
     }
 
     addElementAndParents(stack, seen, element);
-    for (const descendant of collectVisualDescendants(element)) {
-      addElementAndParents(stack, seen, descendant);
+    if (deep) {
+      for (const descendant of collectVisualDescendants(element)) {
+        addElementAndParents(stack, seen, descendant);
+      }
     }
 
-    return stack.sort((a, b) => {
-      const aRect = a.getBoundingClientRect();
-      const bRect = b.getBoundingClientRect();
-      const areaDelta = (aRect.width * aRect.height) - (bRect.width * bRect.height);
-      if (areaDelta !== 0) {
-        return areaDelta;
-      }
-
-      if (a.contains(b) && a !== b) {
-        return 1;
-      }
-
-      if (b.contains(a) && a !== b) {
-        return -1;
-      }
-
-      return 0;
-    });
+    return sortByArea(stack);
   };
 
   const resolveRemovalTarget = (element) => element;
@@ -1279,11 +1287,13 @@ ${youtubeAdSelectors.join(",\n")} {
           box-shadow:
             0 0 0 99999px rgba(8, 13, 22, 0.16),
             0 0 0 4px color-mix(in srgb, var(--dh-accent-color) 18%, transparent);
+          left: 0;
+          top: 0;
+          will-change: transform, width, height;
           transition:
-            left 110ms cubic-bezier(.2,.8,.2,1),
-            top 110ms cubic-bezier(.2,.8,.2,1),
-            width 110ms cubic-bezier(.2,.8,.2,1),
-            height 110ms cubic-bezier(.2,.8,.2,1);
+            transform 60ms cubic-bezier(.2,.8,.2,1),
+            width 60ms cubic-bezier(.2,.8,.2,1),
+            height 60ms cubic-bezier(.2,.8,.2,1);
           display: none;
           pointer-events: none;
           box-sizing: border-box;
@@ -1665,7 +1675,21 @@ ${youtubeAdSelectors.join(",\n")} {
   };
 
   const setHoverElement = (element, options = {}) => {
-    const stack = collectElementStack(element);
+    const deep = options.deep === true || Number.isInteger(state.preferredDepth);
+    if (
+      options.fromMove &&
+      element &&
+      element === state.hoverBase &&
+      (state.hoverDeep || !deep) &&
+      state.hoverStack.length
+    ) {
+      // Same element as last frame: nothing to recompute.
+      return;
+    }
+
+    const stack = collectElementStack(element, state.pointerX, state.pointerY, deep);
+    state.hoverBase = element;
+    state.hoverDeep = deep;
     if (!stack.length) {
       state.hoverElement = null;
       state.hoverStack = [];
@@ -1692,21 +1716,51 @@ ${youtubeAdSelectors.join(",\n")} {
     updateToolbar();
   };
 
+  // Skips Simpl's own overlay without toggling its styles, which forced a
+  // style recalculation on every mouse move.
   const elementFromPointIgnoringPickerUi = (x, y) => {
-    const shield = state.ui?.shield;
-    const previousPointerEvents = shield?.style.pointerEvents;
-
-    if (shield) {
-      shield.style.pointerEvents = "none";
+    for (const element of document.elementsFromPoint(x, y)) {
+      if (!isUiElement(element)) {
+        return element;
+      }
     }
+    return null;
+  };
 
-    const element = document.elementFromPoint(x, y);
-
-    if (shield) {
-      shield.style.pointerEvents = previousPointerEvents || "";
+  let hoverFrame = 0;
+  let hoverTarget = null;
+  const scheduleHover = (target = null) => {
+    hoverTarget = target;
+    if (hoverFrame) {
+      return;
     }
+    hoverFrame = requestAnimationFrame(() => {
+      hoverFrame = 0;
+      if (!state.pickerActive || state.pointerX === null || state.pointerY === null) {
+        return;
+      }
+      const element = hoverTarget || elementFromPointIgnoringPickerUi(state.pointerX, state.pointerY);
+      hoverTarget = null;
+      setHoverElement(element, { fromMove: true });
+    });
+  };
 
-    return element;
+  const ensureDeepStack = () => {
+    if (state.hoverDeep || !state.hoverBase || !state.hoverStack.length) {
+      return;
+    }
+    const current = state.hoverElement;
+    const stack = collectElementStack(state.hoverBase, state.pointerX, state.pointerY, true);
+    if (!stack.length) {
+      return;
+    }
+    state.hoverStack = stack;
+    state.hoverDeep = true;
+    const baseIndex = stack.indexOf(state.hoverBase);
+    state.defaultHoverIndex = baseIndex >= 0 ? baseIndex : stack.length - 1;
+    const currentIndex = stack.indexOf(current);
+    state.hoverIndex = currentIndex >= 0 ? currentIndex : state.defaultHoverIndex;
+    state.hoverElement = stack[state.hoverIndex];
   };
 
   const refreshHoverFromPoint = (options = {}) => {
@@ -1718,6 +1772,7 @@ ${youtubeAdSelectors.join(",\n")} {
   };
 
   const changeSelectionDepth = (delta) => {
+    ensureDeepStack();
     if (!state.hoverStack.length) {
       return;
     }
@@ -1735,6 +1790,7 @@ ${youtubeAdSelectors.join(",\n")} {
   };
 
   const resetSelectionDepth = () => {
+    ensureDeepStack();
     if (!state.hoverStack.length) {
       return;
     }
@@ -1756,8 +1812,7 @@ ${youtubeAdSelectors.join(",\n")} {
 
     const rect = element.getBoundingClientRect();
     ui.highlight.style.display = "block";
-    ui.highlight.style.left = `${Math.max(0, rect.left)}px`;
-    ui.highlight.style.top = `${Math.max(0, rect.top)}px`;
+    ui.highlight.style.transform = `translate3d(${Math.max(0, rect.left)}px, ${Math.max(0, rect.top)}px, 0)`;
     ui.highlight.style.width = `${Math.max(0, rect.width)}px`;
     ui.highlight.style.height = `${Math.max(0, rect.height)}px`;
     const depth = selectedDepthLabel();
@@ -1883,7 +1938,7 @@ ${youtubeAdSelectors.join(",\n")} {
     }
     state.pointerX = event.clientX;
     state.pointerY = event.clientY;
-    setHoverElement(event.target);
+    scheduleHover(event.target);
   };
 
   const onMouseMove = (event) => {
@@ -1892,13 +1947,14 @@ ${youtubeAdSelectors.join(",\n")} {
     }
     state.pointerX = event.clientX;
     state.pointerY = event.clientY;
-    setHoverElement(event.target);
+    scheduleHover(event.target);
   };
 
+  // At most one hover update per frame, however fast the mouse moves.
   const onShieldPointerMove = (event) => {
     state.pointerX = event.clientX;
     state.pointerY = event.clientY;
-    refreshHoverFromPoint();
+    scheduleHover();
   };
 
   const onClick = async (event) => {
