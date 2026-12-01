@@ -1,39 +1,66 @@
 (() => {
   "use strict";
 
+  // Drives every settings section except AI setup, Presets and Sync
+  // (those live in ai-options.js, which also handles tab routing).
+
   const STORE_KEY = "dh_sites";
   const LOG_KEY = "dh_activity";
-  const YOUTUBE_HOST = "youtube.com";
+  const STRICT_ADS_KEY = "simpl_strict_ads_enabled";
   const YOUTUBE_PREVIEW_KEY = "simpl_youtube_preview_player_enabled";
   const YOUTUBE_AD_FILTERS_KEY = "simpl_youtube_ad_filters_enabled";
+  const YOUTUBE_PREFS_KEY = "simpl_youtube_viewer_prefs";
+  const UI_PREFS_KEY = "simpl_ui_prefs";
+  const AI_PRESETS_KEY = "simpl_ai_presets";
+  const AI_PROVIDERS_KEY = "simpl_ai_providers";
+  const AI_SETTINGS_KEY = "simpl_ai_settings";
 
-  const siteSearch = document.getElementById("siteSearch");
-  const siteList = document.getElementById("siteList");
-  const emptyState = document.getElementById("emptyState");
-  const siteDetail = document.getElementById("siteDetail");
-  const detailHost = document.getElementById("detailHost");
-  const detailMeta = document.getElementById("detailMeta");
-  const removeSite = document.getElementById("removeSite");
-  const addRule = document.getElementById("addRule");
-  const disableAll = document.getElementById("disableAll");
-  const enableAll = document.getElementById("enableAll");
-  const rulesList = document.getElementById("rulesList");
-  const activityList = document.getElementById("activityList");
-  const clearLog = document.getElementById("clearLog");
-  const exportData = document.getElementById("exportData");
-  const importData = document.getElementById("importData");
-  const siteButtonTemplate = document.getElementById("siteButtonTemplate");
-  const ruleTemplate = document.getElementById("ruleTemplate");
-  const youtubeSettings = document.getElementById("youtubeSettings");
-  const youtubePreviewEnabled = document.getElementById("youtubePreviewEnabled");
-  const youtubeAdFiltersEnabled = document.getElementById("youtubeAdFiltersEnabled");
+  const UI_PREF_DEFAULTS = Object.freeze({
+    theme: "system",
+    accent: "blue",
+    vanish: "smooth",
+    collapse: true,
+    hints: true,
+    confirmClear: true,
+    logActivity: true
+  });
+
+  const $ = (id) => document.getElementById(id);
+
+  const siteSearch = $("siteSearch");
+  const siteList = $("siteList");
+  const emptyState = $("emptyState");
+  const siteDetail = $("siteDetail");
+  const detailHost = $("detailHost");
+  const detailMeta = $("detailMeta");
+  const detailAvatar = $("detailAvatar");
+  const openSite = $("openSite");
+  const removeSite = $("removeSite");
+  const addRule = $("addRule");
+  const disableAll = $("disableAll");
+  const enableAll = $("enableAll");
+  const rulesList = $("rulesList");
+  const activityList = $("activityList");
+  const activityScope = $("activityScope");
+  const clearLog = $("clearLog");
+  const exportData = $("exportData");
+  const importData = $("importData");
+  const siteButtonTemplate = $("siteButtonTemplate");
+  const ruleTemplate = $("ruleTemplate");
+  const toast = $("toast");
 
   const state = {
     sites: {},
     activity: [],
     selectedHost: "",
     youtubePreviewEnabled: false,
-    youtubeAdFiltersEnabled: false
+    youtubeAdFiltersEnabled: false,
+    youtubePrefs: {},
+    adsEnabled: true,
+    prefs: { ...UI_PREF_DEFAULTS },
+    presetCount: 0,
+    aiProvider: "",
+    filterMeta: null
   };
 
   const storageGet = (keys) =>
@@ -44,96 +71,184 @@
 
   const nowIso = () => new Date().toISOString();
   const randomId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  const numberFormat = new Intl.NumberFormat();
+
+  let toastTimer = 0;
+  const showToast = (text) => {
+    toast.textContent = text;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove("show"), 1800);
+  };
+
+  // Two-tap confirm for destructive buttons, no browser dialogs.
+  const armConfirm = (button, label, action) => {
+    const original = button.textContent;
+    let timer = 0;
+    button.addEventListener("click", async () => {
+      if (!button.classList.contains("confirming")) {
+        button.classList.add("confirming");
+        button.textContent = label;
+        timer = setTimeout(() => {
+          button.classList.remove("confirming");
+          button.textContent = original;
+        }, 3000);
+        return;
+      }
+      clearTimeout(timer);
+      button.classList.remove("confirming");
+      button.textContent = original;
+      await action();
+    });
+  };
+
+  const formatDate = (value) => {
+    if (!value) {
+      return "never";
+    }
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "never";
+    }
+    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+  };
+
+  const timeAgo = (value) => {
+    const ms = Date.now() - Date.parse(value || 0);
+    if (!Number.isFinite(ms) || ms < 0) return "";
+    const minutes = Math.round(ms / 60000);
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return `${minutes} min ago`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return `${hours} h ago`;
+    const days = Math.round(hours / 24);
+    if (days < 30) return `${days} d ago`;
+    return formatDate(value);
+  };
+
+  const avatarFor = (element, host) => {
+    const clean = String(host || "?").replace(/^www\./, "");
+    element.textContent = clean.charAt(0).toUpperCase();
+    let hash = 0;
+    for (const char of clean) hash = (hash * 31 + char.charCodeAt(0)) % 360;
+    element.style.setProperty("--hue", String(hash));
+  };
+
+  // ---------------------------------------------------------------- loading
 
   const load = async () => {
     const data = await storageGet([
       STORE_KEY,
       LOG_KEY,
+      STRICT_ADS_KEY,
       YOUTUBE_PREVIEW_KEY,
-      YOUTUBE_AD_FILTERS_KEY
+      YOUTUBE_AD_FILTERS_KEY,
+      YOUTUBE_PREFS_KEY,
+      UI_PREFS_KEY,
+      AI_PRESETS_KEY,
+      AI_PROVIDERS_KEY
     ]);
-    state.sites = data[STORE_KEY] || {};
+    state.sites = data[STORE_KEY] && typeof data[STORE_KEY] === "object" ? data[STORE_KEY] : {};
     state.activity = Array.isArray(data[LOG_KEY]) ? data[LOG_KEY] : [];
+    state.adsEnabled = data[STRICT_ADS_KEY] !== false;
     state.youtubePreviewEnabled = data[YOUTUBE_PREVIEW_KEY] === true;
     state.youtubeAdFiltersEnabled = data[YOUTUBE_AD_FILTERS_KEY] === true;
+    state.youtubePrefs = data[YOUTUBE_PREFS_KEY] && typeof data[YOUTUBE_PREFS_KEY] === "object" ? data[YOUTUBE_PREFS_KEY] : {};
+    state.prefs = { ...UI_PREF_DEFAULTS, ...(data[UI_PREFS_KEY] || {}) };
+    state.presetCount = countPresets(data[AI_PRESETS_KEY]);
 
-    if (
-      state.selectedHost &&
-      state.selectedHost !== YOUTUBE_HOST &&
-      !state.sites[state.selectedHost]
-    ) {
-      state.selectedHost = "";
+    try {
+      const sync = await chrome.storage.sync.get(AI_SETTINGS_KEY);
+      const active = sync?.[AI_SETTINGS_KEY]?.activeProvider || "";
+      const providers = data[AI_PROVIDERS_KEY] || {};
+      state.aiProvider = active && (providers[active]?.apiKey || providers[active]?.model) ? active : "";
+    } catch {
+      state.aiProvider = "";
     }
 
+    if (state.selectedHost && !state.sites[state.selectedHost]) {
+      state.selectedHost = "";
+    }
     if (!state.selectedHost) {
       state.selectedHost = sortedSites()[0]?.host || "";
     }
 
     render();
+    renderPrefs();
+    loadFilterMeta();
+    loadShortcuts();
   };
 
-  const saveSites = async () => {
-    await storageSet({ [STORE_KEY]: state.sites });
-    render();
+  const countPresets = (presets) =>
+    Object.values(presets || {}).filter((preset) => preset && !preset.deleted).length;
+
+  const loadFilterMeta = async () => {
+    try {
+      const response = await fetch(chrome.runtime.getURL("rules/filter-metadata.json"));
+      state.filterMeta = await response.json();
+    } catch {
+      state.filterMeta = null;
+    }
+    renderAdBlock();
+    renderOverview();
   };
 
-  const saveWebsiteData = async () => {
-    await storageSet({ [STORE_KEY]: state.sites });
-    render();
+  const loadShortcuts = async () => {
+    try {
+      const commands = await chrome.commands.getAll();
+      const names = {
+        "toggle-picker": "Hide elements",
+        "open-ai-panel": "AI Modify",
+        _execute_action: "Open the popup"
+      };
+      const parts = commands
+        .filter((command) => names[command.name])
+        .map((command) => `${names[command.name]}: ${command.shortcut || "not set"}`);
+      $("shortcutList").textContent = parts.join(" · ") || "No shortcuts set.";
+      const picker = commands.find((command) => command.name === "toggle-picker")?.shortcut;
+      const ai = commands.find((command) => command.name === "open-ai-panel")?.shortcut;
+      if (picker) $("pickerKey").textContent = picker;
+      if (ai) $("aiKey").textContent = ai;
+    } catch {
+      $("shortcutList").textContent = "Set them in Chrome's extension shortcuts page.";
+    }
   };
+
+  // ---------------------------------------------------------------- hidden elements
 
   const sortedSites = () =>
-    [...new Set([YOUTUBE_HOST, ...Object.keys(state.sites)])]
-      .map((host) => {
-        const hidden = state.sites[host];
-        const hiddenDate = Date.parse(hidden?.updatedAt || hidden?.createdAt || 0);
-        const latestDate = Number.isFinite(hiddenDate) ? hiddenDate : 0;
-        return {
-          host,
-          hidden,
-          updatedAt: new Date(latestDate).toISOString()
-        };
-      })
-      .sort((a, b) => {
-      if (a.host === YOUTUBE_HOST || b.host === YOUTUBE_HOST) {
-        return a.host === YOUTUBE_HOST ? -1 : 1;
-      }
-      const aDate = Date.parse(a.updatedAt || a.createdAt || 0);
-      const bDate = Date.parse(b.updatedAt || b.createdAt || 0);
-      return bDate - aDate;
-      });
+    Object.entries(state.sites)
+      .filter(([, site]) => site && typeof site === "object")
+      .map(([host, site]) => ({
+        host,
+        site,
+        time: Date.parse(site.updatedAt || site.createdAt || 0) || 0
+      }))
+      .sort((a, b) => b.time - a.time);
+
+  const enabledRules = (site) =>
+    (Array.isArray(site?.rules) ? site.rules : []).filter((rule) => rule.enabled !== false && rule.selector);
 
   const visibleSites = () => {
     const query = siteSearch.value.trim().toLowerCase();
     return sortedSites().filter((site) => !query || site.host.toLowerCase().includes(query));
   };
 
-  const formatDate = (value) => {
-    if (!value) {
-      return "Never";
-    }
-
-    return new Intl.DateTimeFormat(undefined, {
-      dateStyle: "medium",
-      timeStyle: "short"
-    }).format(new Date(value));
-  };
-
   const renderSites = () => {
     siteList.replaceChildren();
 
-    for (const site of visibleSites()) {
+    for (const entry of visibleSites()) {
       const fragment = siteButtonTemplate.content.cloneNode(true);
       const button = fragment.querySelector(".site-button");
-      const enabledCount = (site.hidden?.rules || []).filter((rule) => rule.enabled !== false).length;
-      button.classList.toggle("active", site.host === state.selectedHost);
-      fragment.querySelector(".site-host").textContent = site.host;
-      fragment.querySelector(".site-count").textContent = site.host === YOUTUBE_HOST
-        ? `${state.youtubePreviewEnabled ? "Preview on" : "Preview off"} • ` +
-          `${state.youtubeAdFiltersEnabled ? "filters on" : "filters off"}`
-        : `${enabledCount} hidden`;
+      const count = enabledRules(entry.site).length;
+      button.classList.toggle("active", entry.host === state.selectedHost);
+      avatarFor(fragment.querySelector(".avatar"), entry.host);
+      fragment.querySelector(".site-host").textContent = entry.host.replace(/^www\./, "");
+      fragment.querySelector(".site-count").textContent = String(count);
+      button.title = `${entry.host}: ${plural(count, "hidden element")}`;
       button.addEventListener("click", () => {
-        state.selectedHost = site.host;
+        state.selectedHost = entry.host;
         render();
       });
       siteList.appendChild(fragment);
@@ -141,33 +256,30 @@
 
     if (!siteList.children.length) {
       const empty = document.createElement("p");
-      empty.textContent = "No matching websites.";
+      empty.className = "hint pad";
+      empty.textContent = Object.keys(state.sites).length ? "No matching websites." : "No websites yet.";
       siteList.appendChild(empty);
     }
   };
 
   const renderDetail = () => {
     const site = state.sites[state.selectedHost];
-    const isYoutube = state.selectedHost === YOUTUBE_HOST;
-    const hasSite = Boolean(site || isYoutube);
-    emptyState.hidden = hasSite;
-    siteDetail.hidden = !hasSite;
+    emptyState.hidden = Boolean(site);
+    siteDetail.hidden = !site;
     rulesList.replaceChildren();
-    youtubeSettings.hidden = !isYoutube;
 
-    if (!hasSite) {
+    if (!site) {
       return;
     }
 
-    const rules = Array.isArray(site?.rules) ? site.rules : [];
-    const lastUpdated = site?.updatedAt;
+    const rules = Array.isArray(site.rules) ? site.rules : [];
+    const onCount = rules.filter((rule) => rule.enabled !== false).length;
     detailHost.textContent = state.selectedHost;
-    youtubePreviewEnabled.checked = state.youtubePreviewEnabled;
-    youtubeAdFiltersEnabled.checked = state.youtubeAdFiltersEnabled;
+    avatarFor(detailAvatar, state.selectedHost);
     detailMeta.textContent =
-      `${rules.length} hidden selector${rules.length === 1 ? "" : "s"} • ` +
-      `last updated ${formatDate(lastUpdated)}`;
-    removeSite.disabled = !site;
+      `${onCount} of ${plural(rules.length, "selector")} on · updated ${formatDate(site.updatedAt)}`;
+    const origin = site.origin || `https://${state.selectedHost}`;
+    openSite.href = /^https?:\/\//.test(origin) ? origin : `https://${state.selectedHost}`;
 
     for (const rule of rules) {
       const fragment = ruleTemplate.content.cloneNode(true);
@@ -179,11 +291,19 @@
 
       enabled.checked = rule.enabled !== false;
       selector.value = rule.selector || "";
+      selector.title = rule.label ? `Picked: ${rule.label}` : "";
+      row.classList.toggle("off", rule.enabled === false);
+      save.hidden = true;
+
+      selector.addEventListener("input", () => {
+        save.hidden = selector.value.trim() === (rule.selector || "");
+      });
 
       enabled.addEventListener("change", async () => {
         rule.enabled = enabled.checked;
         rule.updatedAt = nowIso();
         site.updatedAt = nowIso();
+        row.classList.toggle("off", !enabled.checked);
         await saveSites();
       });
 
@@ -198,9 +318,12 @@
         rule.updatedAt = nowIso();
         site.updatedAt = nowIso();
         await saveSites();
+        showToast("Selector saved");
       });
 
       del.addEventListener("click", async () => {
+        row.classList.add("removing");
+        await new Promise((resolve) => setTimeout(resolve, 200));
         site.rules = rules.filter((item) => item.id !== rule.id);
         site.updatedAt = nowIso();
         await saveSites();
@@ -217,64 +340,301 @@
 
     if (!rules.length) {
       const empty = document.createElement("p");
-      empty.textContent = "No hidden items saved for this website.";
+      empty.className = "hint pad";
+      empty.textContent = "No hidden elements saved for this website.";
       rulesList.appendChild(empty);
     }
-
   };
 
-  const renderActivity = () => {
-    activityList.replaceChildren();
+  const activityLabels = {
+    hide: "Hid",
+    undo: "Restored",
+    activated: "Picker on",
+    "clear-site": "Reset site"
+  };
 
-    const selected = state.selectedHost;
-    const entries = state.activity
-      .filter((entry) => !selected || entry.host === selected)
-      .slice(0, 100);
-
+  const renderActivityInto = (container, entries) => {
+    container.replaceChildren();
     for (const entry of entries) {
       const item = document.createElement("div");
-      item.className = "activity-item";
-
-      const time = document.createElement("span");
-      time.textContent = formatDate(entry.timestamp);
+      item.className = `activity-item type-${String(entry.type || "").replace(/[^a-z-]/g, "")}`;
 
       const type = document.createElement("strong");
-      type.textContent = entry.type;
+      type.textContent = activityLabels[entry.type] || entry.type || "Event";
 
       const detail = document.createElement("code");
       detail.title = entry.selector || entry.url || "";
-      detail.textContent = entry.selector || entry.url || entry.host || "";
+      detail.textContent = entry.selector || entry.host || entry.url || "";
 
-      item.append(time, type, detail);
-      activityList.appendChild(item);
+      const time = document.createElement("span");
+      time.textContent = timeAgo(entry.timestamp);
+      time.title = formatDate(entry.timestamp);
+
+      item.append(type, detail, time);
+      container.appendChild(item);
     }
 
-    if (!activityList.children.length) {
+    if (!container.children.length) {
       const empty = document.createElement("p");
-      empty.textContent = "No activity logged yet.";
-      activityList.appendChild(empty);
+      empty.className = "hint pad";
+      empty.textContent = state.prefs.logActivity === false
+        ? "The activity log is off. Turn it on under Data & backup."
+        : "No activity yet.";
+      container.appendChild(empty);
     }
   };
+
+  const renderActivity = () => {
+    const selected = state.selectedHost;
+    activityScope.textContent = selected ? `On ${selected}.` : "Everything Simpl hid or restored.";
+    renderActivityInto(
+      activityList,
+      state.activity.filter((entry) => !selected || entry.host === selected).slice(0, 100)
+    );
+  };
+
+  const saveSites = async () => {
+    await storageSet({ [STORE_KEY]: state.sites });
+    render();
+  };
+
+  // ---------------------------------------------------------------- overview
+
+  const renderOverview = () => {
+    const sites = sortedSites();
+    const totalHidden = sites.reduce((sum, entry) => sum + enabledRules(entry.site).length, 0);
+    const activeSites = sites.filter((entry) => enabledRules(entry.site).length).length;
+    $("statHidden").textContent = numberFormat.format(totalHidden);
+    $("statHiddenSub").textContent = `on ${plural(activeSites, "website")}`;
+
+    $("statAds").textContent = state.adsEnabled ? "On" : "Paused";
+    $("statAds").classList.toggle("warn", !state.adsEnabled);
+    const totals = state.filterMeta?.totals;
+    $("statAdsSub").textContent = totals
+      ? `${numberFormat.format(totals.selectedNetworkRules || 0)} network rules`
+      : "Bundled filter lists";
+
+    $("statPresets").textContent = numberFormat.format(state.presetCount);
+    $("statPresetsSub").textContent = state.presetCount === 1 ? "saved change" : "saved changes";
+
+    const providerName = state.aiProvider
+      ? window.SimplAIProviders?.PROVIDERS?.[state.aiProvider]?.name || state.aiProvider
+      : "";
+    $("statAi").textContent = providerName || "Not set up";
+    $("statAiSub").textContent = providerName ? "Ready for AI Modify" : "Connect one to use AI Modify";
+
+    const badge = $("hiddenCountBadge");
+    badge.hidden = totalHidden === 0;
+    badge.textContent = String(totalHidden);
+
+    renderActivityInto($("overviewActivity"), state.activity.slice(0, 6));
+  };
+
+  // ---------------------------------------------------------------- ad blocking + YouTube
+
+  const renderAdBlock = () => {
+    const on = state.adsEnabled;
+    $("adblockEnabled").checked = on;
+    $("adHero").classList.toggle("off", !on);
+    $("adHeroTitle").textContent = on ? "Ad blocking is on" : "Ad blocking is paused";
+    $("adHeroText").textContent = on
+      ? "Ads, trackers and annoyances are blocked on every website."
+      : "Pages load everything, including ads. Turn it back on any time.";
+    $("youtubeAdFiltersEnabled").checked = state.youtubeAdFiltersEnabled;
+    $("youtubeAdFiltersMirror").checked = state.youtubeAdFiltersEnabled;
+
+    const meta = state.filterMeta;
+    const sources = $("filterSources");
+    sources.replaceChildren();
+    if (!meta) {
+      $("filterTotals").textContent = "Filter list details are unavailable.";
+      return;
+    }
+    const totals = meta.totals || {};
+    const cosmetic = (totals.genericCosmeticSelectors || 0) + (totals.domainCosmeticSelectors || 0);
+    $("filterTotals").textContent =
+      `${numberFormat.format(totals.selectedNetworkRules || 0)} network rules and ` +
+      `${numberFormat.format(cosmetic)} page filters for ${numberFormat.format(totals.cosmeticDomains || 0)} sites` +
+      (meta.generatedAt ? `, updated ${formatDate(meta.generatedAt)}` : "") + ".";
+
+    for (const source of Object.values(meta.sources || {})) {
+      const row = document.createElement("div");
+      row.className = "source";
+      const name = document.createElement("a");
+      name.href = source.repository || "#";
+      name.target = "_blank";
+      name.rel = "noopener";
+      name.textContent = source.name || "Filter list";
+      const detail = document.createElement("span");
+      detail.textContent =
+        `${numberFormat.format(source.selectedNetworkRules || 0)} network · ` +
+        `${numberFormat.format(source.parsedCosmetic || 0)} page`;
+      row.append(name, detail);
+      sources.appendChild(row);
+    }
+  };
+
+  $("adblockEnabled").addEventListener("change", async (event) => {
+    const input = event.currentTarget;
+    const wanted = input.checked;
+    input.disabled = true;
+    try {
+      const result = await chrome.runtime.sendMessage({ type: "SIMPL_SET_ADBLOCK_ENABLED", enabled: wanted });
+      if (!result?.ok) throw new Error(result?.error || "Could not change ad blocking.");
+      state.adsEnabled = result.enabled !== false;
+      showToast(state.adsEnabled ? "Ad blocking on" : "Ad blocking paused");
+    } catch (error) {
+      state.adsEnabled = !wanted;
+      showToast(error.message || "Could not change ad blocking.");
+    } finally {
+      input.disabled = false;
+      renderAdBlock();
+      renderOverview();
+    }
+  });
+
+  const setYoutubeAdFilters = async (value) => {
+    state.youtubeAdFiltersEnabled = value;
+    await storageSet({ [YOUTUBE_AD_FILTERS_KEY]: value });
+    renderAdBlock();
+    showToast(value ? "Ad filters on for YouTube" : "Ad filters off for YouTube");
+  };
+  $("youtubeAdFiltersEnabled").addEventListener("change", (event) => setYoutubeAdFilters(event.currentTarget.checked));
+  $("youtubeAdFiltersMirror").addEventListener("change", (event) => setYoutubeAdFilters(event.currentTarget.checked));
+
+  $("youtubePreviewEnabled").addEventListener("change", async (event) => {
+    state.youtubePreviewEnabled = event.currentTarget.checked;
+    await storageSet({ [YOUTUBE_PREVIEW_KEY]: state.youtubePreviewEnabled });
+    showToast(state.youtubePreviewEnabled ? "Viewer on" : "Viewer off");
+  });
+
+  const renderYoutube = () => {
+    const prefs = state.youtubePrefs;
+    $("youtubePreviewEnabled").checked = state.youtubePreviewEnabled;
+    $("ytSpeed").value = String(Number.isFinite(prefs.speed) ? prefs.speed : 1);
+    if (!$("ytSpeed").value) $("ytSpeed").value = "1";
+    $("ytQuality").value = prefs.quality || "hd1080";
+    $("ytCaptionSize").value = prefs.captionSize || "m";
+    $("ytCaptionPos").value = prefs.captionPos || "bottom-center";
+  };
+
+  const saveYoutubePrefs = async (patch) => {
+    const data = await storageGet([YOUTUBE_PREFS_KEY]);
+    const current = data[YOUTUBE_PREFS_KEY] && typeof data[YOUTUBE_PREFS_KEY] === "object" ? data[YOUTUBE_PREFS_KEY] : {};
+    state.youtubePrefs = { ...current, ...patch };
+    await storageSet({ [YOUTUBE_PREFS_KEY]: state.youtubePrefs });
+    showToast("Saved");
+  };
+
+  $("ytSpeed").addEventListener("change", (event) => saveYoutubePrefs({ speed: Number(event.currentTarget.value) }));
+  $("ytQuality").addEventListener("change", (event) => saveYoutubePrefs({ quality: event.currentTarget.value }));
+  $("ytCaptionSize").addEventListener("change", (event) => saveYoutubePrefs({ captionSize: event.currentTarget.value }));
+  $("ytCaptionPos").addEventListener("change", (event) => saveYoutubePrefs({ captionPos: event.currentTarget.value, captionPoint: null }));
+  $("ytResetPrefs").addEventListener("click", async () => {
+    const data = await storageGet([YOUTUBE_PREFS_KEY]);
+    const current = { ...(data[YOUTUBE_PREFS_KEY] || {}) };
+    for (const key of ["speed", "quality", "captionSize", "captionPos", "captionPoint"]) delete current[key];
+    state.youtubePrefs = current;
+    await storageSet({ [YOUTUBE_PREFS_KEY]: current });
+    renderYoutube();
+    showToast("Playback defaults reset");
+  });
+
+  // ---------------------------------------------------------------- look & feel + data prefs
+
+  const savePrefs = async (patch, message = "Saved") => {
+    state.prefs = { ...state.prefs, ...patch };
+    await storageSet({ [UI_PREFS_KEY]: state.prefs });
+    renderPrefs();
+    if (message) showToast(message);
+  };
+
+  const renderPrefs = () => {
+    const prefs = state.prefs;
+    for (const name of ["theme", "accent", "vanish"]) {
+      for (const input of document.querySelectorAll(`input[name="${name}"]`)) {
+        input.checked = input.value === prefs[name];
+      }
+    }
+    $("prefCollapse").checked = prefs.collapse !== false;
+    $("prefHints").checked = prefs.hints !== false;
+    $("prefConfirmClear").checked = prefs.confirmClear !== false;
+    $("prefLogActivity").checked = prefs.logActivity !== false;
+    const accent = window.SimplVanish?.ACCENTS?.[prefs.accent] || "#38a3d1";
+    $("vanishStage").style.setProperty("--demo-accent", accent);
+  };
+
+  for (const name of ["theme", "accent", "vanish"]) {
+    for (const input of document.querySelectorAll(`input[name="${name}"]`)) {
+      input.addEventListener("change", () => {
+        if (input.checked) {
+          savePrefs({ [name]: input.value });
+          if (name === "vanish" || name === "accent") playDemo();
+        }
+      });
+    }
+  }
+  $("prefCollapse").addEventListener("change", (event) => savePrefs({ collapse: event.currentTarget.checked }));
+  $("prefHints").addEventListener("change", (event) => savePrefs({ hints: event.currentTarget.checked }));
+  $("prefConfirmClear").addEventListener("change", (event) => savePrefs({ confirmClear: event.currentTarget.checked }));
+  $("prefLogActivity").addEventListener("change", (event) => savePrefs({ logActivity: event.currentTarget.checked }));
+  $("openShortcuts").addEventListener("click", () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" }));
+
+  // Vanish preview: the same effect the picker uses on real pages.
+  const demoCards = () => [...document.querySelectorAll("#demoList [data-demo]")];
+  const vanishReset = $("vanishReset");
+
+  const vanishCard = (card) => {
+    const run = window.SimplVanish?.play(card, {
+      style: state.prefs.vanish,
+      accent: state.prefs.accent,
+      collapse: state.prefs.collapse !== false,
+      keepHidden: true
+    });
+    if (!run) return;
+    vanishReset.hidden = false;
+  };
+
+  const restoreDemo = () => {
+    for (const card of demoCards()) {
+      if (card.hasAttribute(window.SimplVanish?.HIDE_ATTR || "data-simpl-vanishing")) {
+        card.removeAttribute(window.SimplVanish.HIDE_ATTR);
+        card.animate(
+          [{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }],
+          { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)" }
+        );
+      }
+    }
+    vanishReset.hidden = true;
+  };
+
+  const playDemo = () => {
+    restoreDemo();
+    const first = demoCards()[0];
+    if (first) setTimeout(() => vanishCard(first), 300);
+  };
+
+  for (const card of demoCards()) {
+    card.addEventListener("click", () => vanishCard(card));
+  }
+  vanishReset.addEventListener("click", restoreDemo);
+
+  // ---------------------------------------------------------------- main render
 
   const render = () => {
     renderSites();
     renderDetail();
     renderActivity();
+    renderOverview();
+    renderAdBlock();
+    renderYoutube();
   };
 
   addRule.addEventListener("click", async () => {
-    if (!state.selectedHost) {
+    const site = state.sites[state.selectedHost];
+    if (!site) {
       return;
     }
-    const site = state.sites[state.selectedHost] || {
-      host: state.selectedHost,
-      origin: "",
-      createdAt: nowIso(),
-      updatedAt: nowIso(),
-      rules: []
-    };
-    state.sites[state.selectedHost] = site;
-
     site.rules = Array.isArray(site.rules) ? site.rules : [];
     site.rules.push({
       id: randomId(),
@@ -289,52 +649,32 @@
     inputs[inputs.length - 1]?.focus();
   });
 
-  disableAll.addEventListener("click", async () => {
+  const setAll = async (enabled) => {
     const site = state.sites[state.selectedHost];
     if (!site) {
       return;
     }
-
     for (const rule of site.rules || []) {
-      rule.enabled = false;
+      rule.enabled = enabled;
       rule.updatedAt = nowIso();
     }
     site.updatedAt = nowIso();
     await saveSites();
-  });
+    showToast(enabled ? "All turned on" : "All turned off");
+  };
 
-  enableAll.addEventListener("click", async () => {
-    const site = state.sites[state.selectedHost];
-    if (!site) {
-      return;
-    }
+  enableAll.addEventListener("click", () => setAll(true));
+  disableAll.addEventListener("click", () => setAll(false));
 
-    for (const rule of site.rules || []) {
-      rule.enabled = true;
-      rule.updatedAt = nowIso();
-    }
-    site.updatedAt = nowIso();
-    await saveSites();
-  });
-
-  removeSite.addEventListener("click", async () => {
+  armConfirm(removeSite, "Tap again to remove", async () => {
     if (!state.selectedHost) {
       return;
     }
-
-    delete state.sites[state.selectedHost];
+    const removed = state.selectedHost;
+    delete state.sites[removed];
     state.selectedHost = sortedSites()[0]?.host || "";
-    await saveWebsiteData();
-  });
-
-  youtubePreviewEnabled.addEventListener("change", async () => {
-    state.youtubePreviewEnabled = youtubePreviewEnabled.checked;
-    await storageSet({ [YOUTUBE_PREVIEW_KEY]: state.youtubePreviewEnabled });
-  });
-
-  youtubeAdFiltersEnabled.addEventListener("change", async () => {
-    state.youtubeAdFiltersEnabled = youtubeAdFiltersEnabled.checked;
-    await storageSet({ [YOUTUBE_AD_FILTERS_KEY]: state.youtubeAdFiltersEnabled });
+    await saveSites();
+    showToast(`Removed ${removed}`);
   });
 
   clearLog.addEventListener("click", async () => {
@@ -343,23 +683,53 @@
       : [];
     await storageSet({ [LOG_KEY]: state.activity });
     render();
+    showToast("Activity cleared");
   });
+
+  armConfirm($("clearAllLog"), "Tap again to clear", async () => {
+    state.activity = [];
+    await storageSet({ [LOG_KEY]: [] });
+    render();
+    showToast("Activity log cleared");
+  });
+
+  armConfirm($("resetHidden"), "Tap again to show everything", async () => {
+    state.sites = {};
+    state.selectedHost = "";
+    await saveSites();
+    showToast("Everything is visible again");
+  });
+
+  // ---------------------------------------------------------------- backup
+
+  const dataMessage = $("dataMessage");
+  const showDataMessage = (text, kind) => {
+    dataMessage.textContent = text;
+    dataMessage.className = `result-line ${kind}`;
+    dataMessage.hidden = false;
+  };
 
   exportData.addEventListener("click", () => {
     const blob = new Blob([
       JSON.stringify({
+        simplBackup: 2,
+        exportedAt: nowIso(),
         [STORE_KEY]: state.sites,
         [LOG_KEY]: state.activity,
         [YOUTUBE_PREVIEW_KEY]: state.youtubePreviewEnabled,
-        [YOUTUBE_AD_FILTERS_KEY]: state.youtubeAdFiltersEnabled
+        [YOUTUBE_AD_FILTERS_KEY]: state.youtubeAdFiltersEnabled,
+        [YOUTUBE_PREFS_KEY]: state.youtubePrefs,
+        [UI_PREFS_KEY]: state.prefs,
+        [STRICT_ADS_KEY]: state.adsEnabled
       }, null, 2)
     ], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `simpl-settings-${new Date().toISOString().slice(0, 10)}.json`;
+    link.download = `simpl-backup-${new Date().toISOString().slice(0, 10)}.json`;
     link.click();
     URL.revokeObjectURL(url);
+    showToast("Backup downloaded");
   });
 
   importData.addEventListener("change", async () => {
@@ -370,20 +740,33 @@
 
     try {
       const data = JSON.parse(await file.text());
-      if (data && typeof data === "object") {
-        state.sites = data[STORE_KEY] && typeof data[STORE_KEY] === "object" ? data[STORE_KEY] : {};
-        state.activity = Array.isArray(data[LOG_KEY]) ? data[LOG_KEY] : [];
-        state.youtubePreviewEnabled = data[YOUTUBE_PREVIEW_KEY] === true;
-        state.youtubeAdFiltersEnabled = data[YOUTUBE_AD_FILTERS_KEY] === true;
-        state.selectedHost = sortedSites()[0]?.host || "";
-        await storageSet({
-          [STORE_KEY]: state.sites,
-          [LOG_KEY]: state.activity,
-          [YOUTUBE_PREVIEW_KEY]: state.youtubePreviewEnabled,
-          [YOUTUBE_AD_FILTERS_KEY]: state.youtubeAdFiltersEnabled
-        });
-        render();
+      if (!data || typeof data !== "object" || !(STORE_KEY in data)) {
+        throw new Error("That file isn't a Simpl backup.");
       }
+      const next = {
+        [STORE_KEY]: data[STORE_KEY] && typeof data[STORE_KEY] === "object" ? data[STORE_KEY] : {},
+        [LOG_KEY]: Array.isArray(data[LOG_KEY]) ? data[LOG_KEY] : [],
+        [YOUTUBE_PREVIEW_KEY]: data[YOUTUBE_PREVIEW_KEY] === true,
+        [YOUTUBE_AD_FILTERS_KEY]: data[YOUTUBE_AD_FILTERS_KEY] === true
+      };
+      if (data[YOUTUBE_PREFS_KEY] && typeof data[YOUTUBE_PREFS_KEY] === "object") {
+        next[YOUTUBE_PREFS_KEY] = data[YOUTUBE_PREFS_KEY];
+      }
+      if (data[UI_PREFS_KEY] && typeof data[UI_PREFS_KEY] === "object") {
+        next[UI_PREFS_KEY] = { ...UI_PREF_DEFAULTS, ...data[UI_PREFS_KEY] };
+      }
+      await storageSet(next);
+      if (typeof data[STRICT_ADS_KEY] === "boolean" && data[STRICT_ADS_KEY] !== state.adsEnabled) {
+        // Goes through the background so the network rules switch too.
+        await chrome.runtime.sendMessage({ type: "SIMPL_SET_ADBLOCK_ENABLED", enabled: data[STRICT_ADS_KEY] }).catch(() => {});
+      }
+      state.selectedHost = "";
+      await load();
+      const siteCount = Object.keys(next[STORE_KEY]).length;
+      showDataMessage(`Imported ${plural(siteCount, "website")}.`, "ok");
+      showToast("Backup imported");
+    } catch (error) {
+      showDataMessage(error instanceof SyntaxError ? "That file isn't valid JSON." : error.message, "bad");
     } finally {
       importData.value = "";
     }
@@ -391,28 +774,69 @@
 
   siteSearch.addEventListener("input", renderSites);
 
+  // ---------------------------------------------------------------- live updates
+
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "sync" && changes[AI_SETTINGS_KEY]) {
+      load();
+      return;
+    }
     if (area !== "local") {
       return;
     }
 
+    let touched = false;
     if (changes[STORE_KEY]) {
       state.sites = changes[STORE_KEY].newValue || {};
+      if (state.selectedHost && !state.sites[state.selectedHost]) {
+        state.selectedHost = sortedSites()[0]?.host || "";
+      }
+      touched = true;
     }
-
     if (changes[LOG_KEY]) {
       state.activity = Array.isArray(changes[LOG_KEY].newValue) ? changes[LOG_KEY].newValue : [];
+      touched = true;
     }
-
+    if (changes[STRICT_ADS_KEY]) {
+      state.adsEnabled = changes[STRICT_ADS_KEY].newValue !== false;
+      touched = true;
+    }
     if (changes[YOUTUBE_PREVIEW_KEY]) {
       state.youtubePreviewEnabled = changes[YOUTUBE_PREVIEW_KEY].newValue === true;
+      touched = true;
     }
-
     if (changes[YOUTUBE_AD_FILTERS_KEY]) {
       state.youtubeAdFiltersEnabled = changes[YOUTUBE_AD_FILTERS_KEY].newValue === true;
+      touched = true;
     }
+    if (changes[YOUTUBE_PREFS_KEY]) {
+      state.youtubePrefs = changes[YOUTUBE_PREFS_KEY].newValue || {};
+      touched = true;
+    }
+    if (changes[UI_PREFS_KEY]) {
+      state.prefs = { ...UI_PREF_DEFAULTS, ...(changes[UI_PREFS_KEY].newValue || {}) };
+      renderPrefs();
+    }
+    if (changes[AI_PRESETS_KEY]) {
+      state.presetCount = countPresets(changes[AI_PRESETS_KEY].newValue);
+      touched = true;
+    }
+    if (changes[AI_PROVIDERS_KEY]) {
+      load();
+      return;
+    }
+    if (touched) {
+      render();
+    }
+  });
 
-    render();
+  const version = chrome.runtime.getManifest().version;
+  $("brandVersion").textContent = `Version ${version}`;
+  $("aboutVersion").textContent = `v${version}`;
+
+  document.addEventListener("simpl-options-route", () => {
+    renderOverview();
+    document.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
 
   load();

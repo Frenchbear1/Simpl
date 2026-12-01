@@ -10,11 +10,18 @@
   const LOG_KEY = "dh_activity";
   const STRICT_ADS_KEY = "simpl_strict_ads_enabled";
   const YOUTUBE_ADS_KEY = "simpl_youtube_ad_filters_enabled";
+  const UI_PREFS_KEY = "simpl_ui_prefs";
+  const UI_PREF_DEFAULTS = {
+    vanish: "smooth",
+    accent: "blue",
+    collapse: true,
+    hints: true,
+    logActivity: true
+  };
   const STYLE_ID = "dh-persisted-hidden-style";
   const YOUTUBE_AD_STYLE_ID = "simpl-youtube-ad-style";
   const UI_TAG = "dh-distraction-hider-ui";
   const LOG_LIMIT = 1000;
-  const VANISH_DURATION = 820;
   const YOUTUBE_AD_SPEED = 20;
   const YOUTUBE_NATIVE_AD_SPEED = 16;
   const YOUTUBE_AD_CHECK_MS = 100;
@@ -38,6 +45,8 @@
     pickerActive: false,
     hoverElement: null,
     hoverStack: [],
+    hoverBase: null,
+    hoverDeep: false,
     hoverIndex: 0,
     defaultHoverIndex: 0,
     preferredDepth: null,
@@ -59,6 +68,7 @@
     globalAdsEnabled: true,
     youtubeAdsEnabled: false,
     strictAdsEnabled: true,
+    uiPrefs: { ...UI_PREF_DEFAULTS },
     extensionContextInvalidated: false
   };
 
@@ -356,6 +366,28 @@
     }
   };
 
+  // Measures each element once, then sorts smallest first (inner before outer).
+  const sortByArea = (elements) => {
+    const areas = new Map();
+    for (const element of elements) {
+      const rect = element.getBoundingClientRect();
+      areas.set(element, rect.width * rect.height);
+    }
+    return elements.sort((a, b) => {
+      const areaDelta = areas.get(a) - areas.get(b);
+      if (areaDelta !== 0) {
+        return areaDelta;
+      }
+      if (a !== b && a.contains(b)) {
+        return 1;
+      }
+      if (a !== b && b.contains(a)) {
+        return -1;
+      }
+      return 0;
+    });
+  };
+
   const collectDescendantsAtPoint = (root, x, y) => {
     const matches = [];
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
@@ -380,11 +412,7 @@
       node = walker.nextNode();
     }
 
-    return matches.sort((a, b) => {
-      const aRect = a.getBoundingClientRect();
-      const bRect = b.getBoundingClientRect();
-      return (aRect.width * aRect.height) - (bRect.width * bRect.height);
-    });
+    return sortByArea(matches);
   };
 
   const collectVisualDescendants = (root) => {
@@ -414,17 +442,15 @@
       "[class*='ad-' i]"
     ].join(",");
 
-    return Array.from(root.querySelectorAll(selector))
-      .filter(isSelectableElement)
-      .sort((a, b) => {
-        const aRect = a.getBoundingClientRect();
-        const bRect = b.getBoundingClientRect();
-        return (aRect.width * aRect.height) - (bRect.width * bRect.height);
-      })
-      .slice(0, 60);
+    return sortByArea(Array.from(root.querySelectorAll(selector)).filter(isSelectableElement)).slice(0, 60);
   };
 
-  const collectElementStack = (element, x = state.pointerX, y = state.pointerY) => {
+  // The quick stack (what's under the pointer plus its parents) is enough to
+  // highlight while the mouse moves. The deep stack, which also searches
+  // inside elements for smaller targets, is only built when the user asks for
+  // Smaller/Larger, because walking subtrees on every mouse move made the
+  // picker lag on big pages.
+  const collectElementStack = (element, x = state.pointerX, y = state.pointerY, deep = false) => {
     const stack = [];
     const seen = new Set();
     const pointIsKnown = Number.isFinite(x) && Number.isFinite(y);
@@ -436,6 +462,11 @@
           continue;
         }
         addElementAndParents(stack, seen, pointElement);
+      }
+
+      if (!deep) {
+        addElementAndParents(stack, seen, element);
+        return sortByArea(stack);
       }
 
       for (const pointElement of pointElements.slice(0, 5)) {
@@ -454,28 +485,13 @@
     }
 
     addElementAndParents(stack, seen, element);
-    for (const descendant of collectVisualDescendants(element)) {
-      addElementAndParents(stack, seen, descendant);
+    if (deep) {
+      for (const descendant of collectVisualDescendants(element)) {
+        addElementAndParents(stack, seen, descendant);
+      }
     }
 
-    return stack.sort((a, b) => {
-      const aRect = a.getBoundingClientRect();
-      const bRect = b.getBoundingClientRect();
-      const areaDelta = (aRect.width * aRect.height) - (bRect.width * bRect.height);
-      if (areaDelta !== 0) {
-        return areaDelta;
-      }
-
-      if (a.contains(b) && a !== b) {
-        return 1;
-      }
-
-      if (b.contains(a) && a !== b) {
-        return -1;
-      }
-
-      return 0;
-    });
+    return sortByArea(stack);
   };
 
   const resolveRemovalTarget = (element) => element;
@@ -487,21 +503,6 @@
 
     return `${state.hoverIndex + 1}/${state.hoverStack.length}`;
   };
-
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  const alphaFromColor = (value) => {
-    const match = String(value || "").match(/rgba?\(([^)]+)\)/i);
-    if (!match) {
-      return 1;
-    }
-
-    const parts = match[1].split(",").map((part) => part.trim());
-    return parts.length >= 4 ? Number(parts[3]) : 1;
-  };
-
-  const isVisibleColor = (value) =>
-    Boolean(value && value !== "transparent" && alphaFromColor(value) > 0.05);
 
   const cleanClassNames = (element, limit = 4) =>
     Array.from(element.classList || [])
@@ -1155,15 +1156,29 @@ ${youtubeAdSelectors.join(",\n")} {
     startYoutubeAdAccelerator();
   };
 
+  const applyUiPrefs = (value) => {
+    state.uiPrefs = {
+      ...UI_PREF_DEFAULTS,
+      ...(value && typeof value === "object" ? value : {})
+    };
+    if (state.uiHost) {
+      const accent = globalThis.SimplVanish?.ACCENTS?.[state.uiPrefs.accent] || "#38a3d1";
+      state.uiHost.style.setProperty("--dh-accent", accent);
+      state.uiHost.toggleAttribute("data-no-hints", state.uiPrefs.hints === false);
+    }
+  };
+
   const loadCurrentSite = async () => {
     if (!extensionContextIsValid()) {
       return null;
     }
 
-    const data = await storageGet([STORE_KEY, STRICT_ADS_KEY, YOUTUBE_ADS_KEY]);
+    const data = await storageGet([STORE_KEY, STRICT_ADS_KEY, YOUTUBE_ADS_KEY, UI_PREFS_KEY]);
     if (!extensionContextIsValid()) {
       return null;
     }
+
+    applyUiPrefs(data[UI_PREFS_KEY]);
 
     state.globalAdsEnabled = data[STRICT_ADS_KEY] !== false;
     state.youtubeAdsEnabled = data[YOUTUBE_ADS_KEY] === true;
@@ -1218,7 +1233,7 @@ ${youtubeAdSelectors.join(",\n")} {
   };
 
   const recordActivity = async (type, details = {}) => {
-    if (!extensionContextIsValid()) {
+    if (!extensionContextIsValid() || state.uiPrefs.logActivity === false) {
       return;
     }
 
@@ -1254,6 +1269,7 @@ ${youtubeAdSelectors.join(",\n")} {
       <style>
         :host {
           all: initial;
+          --dh-accent-color: var(--dh-accent, #38a3d1);
           position: fixed;
           inset: 0;
           z-index: 2147483647;
@@ -1265,11 +1281,19 @@ ${youtubeAdSelectors.join(",\n")} {
         .highlight {
           position: fixed;
           z-index: 1;
-          border: 2px solid #38a3d1;
-          border-radius: 6px;
-          background: rgba(56, 163, 209, 0.1);
-          box-shadow: 0 0 0 99999px rgba(8, 13, 22, 0.14);
-          transition: left 70ms ease-out, top 70ms ease-out, width 70ms ease-out, height 70ms ease-out;
+          border: 2px solid var(--dh-accent-color);
+          border-radius: 8px;
+          background: color-mix(in srgb, var(--dh-accent-color) 10%, transparent);
+          box-shadow:
+            0 0 0 99999px rgba(8, 13, 22, 0.16),
+            0 0 0 4px color-mix(in srgb, var(--dh-accent-color) 18%, transparent);
+          left: 0;
+          top: 0;
+          will-change: transform, width, height;
+          transition:
+            transform 60ms cubic-bezier(.2,.8,.2,1),
+            width 60ms cubic-bezier(.2,.8,.2,1),
+            height 60ms cubic-bezier(.2,.8,.2,1);
           display: none;
           pointer-events: none;
           box-sizing: border-box;
@@ -1278,17 +1302,16 @@ ${youtubeAdSelectors.join(",\n")} {
         .label {
           position: absolute;
           left: -2px;
-          top: -30px;
+          top: -32px;
           max-width: 360px;
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
-          color: #f8fafc;
-          background: rgba(15, 23, 42, 0.92);
-          border: 0;
-          border-radius: 6px;
-          padding: 4px 8px;
-          font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+          color: #fff;
+          background: color-mix(in srgb, var(--dh-accent-color) 30%, #0f172a);
+          border-radius: 8px;
+          padding: 5px 9px;
+          font: 600 11.5px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
           box-shadow: 0 10px 30px rgba(2, 6, 23, 0.3);
         }
 
@@ -1301,27 +1324,36 @@ ${youtubeAdSelectors.join(",\n")} {
           display: none;
           align-items: center;
           flex-wrap: nowrap;
-          gap: 4px;
+          gap: 2px;
           max-width: calc(100vw - 16px);
-          padding: 5px 6px 5px 4px;
+          padding: 5px;
           color: #0f172a;
-          background: rgba(255, 255, 255, 0.92);
-          backdrop-filter: blur(14px) saturate(1.4);
+          background: rgba(255, 255, 255, 0.94);
+          backdrop-filter: blur(16px) saturate(1.5);
           border: 1px solid rgba(15, 23, 42, 0.08);
           border-radius: 999px;
-          box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 12px 32px rgba(15, 23, 42, 0.16);
+          box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 16px 40px rgba(15, 23, 42, 0.18);
           pointer-events: auto;
           box-sizing: border-box;
         }
 
         .toolbar.active {
           display: flex;
+          animation: dh-toolbar-in 260ms cubic-bezier(.2,.9,.3,1.2);
+        }
+
+        @keyframes dh-toolbar-in {
+          from { opacity: 0; translate: 0 -10px; scale: .96; }
+          to { opacity: 1; translate: 0 0; scale: 1; }
         }
 
         .status {
+          display: flex;
+          align-items: center;
+          gap: 7px;
           min-width: 0;
           flex: 1 1 180px;
-          padding: 0 8px 0 2px;
+          padding: 0 10px 0 4px;
           color: #475569;
           font: 500 13px/1.35 Inter, ui-sans-serif, system-ui, sans-serif;
           white-space: nowrap;
@@ -1329,17 +1361,53 @@ ${youtubeAdSelectors.join(",\n")} {
           text-overflow: ellipsis;
         }
 
+        .status::before {
+          content: "";
+          flex: 0 0 auto;
+          width: 8px;
+          height: 8px;
+          border-radius: 50%;
+          background: var(--dh-accent-color);
+          box-shadow: 0 0 0 3px color-mix(in srgb, var(--dh-accent-color) 25%, transparent);
+          animation: dh-pulse 1.6s ease-in-out infinite;
+        }
+
+        @keyframes dh-pulse {
+          50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--dh-accent-color) 0%, transparent); }
+        }
+
+        .sep {
+          flex: 0 0 auto;
+          width: 1px;
+          height: 18px;
+          margin: 0 3px;
+          background: rgba(15, 23, 42, 0.1);
+        }
+
         button {
           appearance: none;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
           border: 0;
           background: transparent;
           color: #334155;
           border-radius: 999px;
-          min-height: 30px;
+          min-height: 32px;
           padding: 0 11px;
           font: 600 12.5px/1 Inter, ui-sans-serif, system-ui, sans-serif;
           cursor: pointer;
-          transition: background 120ms ease, color 120ms ease;
+          transition: background 140ms ease, color 140ms ease, transform 120ms ease;
+        }
+
+        button svg {
+          width: 15px;
+          height: 15px;
+          fill: none;
+          stroke: currentColor;
+          stroke-width: 2;
+          stroke-linecap: round;
+          stroke-linejoin: round;
         }
 
         button:hover:not(:disabled) {
@@ -1347,8 +1415,12 @@ ${youtubeAdSelectors.join(",\n")} {
           color: #0f172a;
         }
 
+        button:active:not(:disabled) {
+          transform: scale(.94);
+        }
+
         button:focus-visible {
-          outline: 2px solid #38a3d1;
+          outline: 2px solid var(--dh-accent-color);
           outline-offset: 1px;
         }
 
@@ -1365,7 +1437,7 @@ ${youtubeAdSelectors.join(",\n")} {
         }
 
         button:disabled {
-          opacity: 0.38;
+          opacity: 0.35;
           cursor: not-allowed;
         }
 
@@ -1389,29 +1461,34 @@ ${youtubeAdSelectors.join(",\n")} {
 
         .drag-handle:active {
           cursor: grabbing;
+          transform: none;
         }
 
         .drag-handle span {
           width: 3px;
           height: 3px;
           border-radius: 999px;
-          background: #64748b;
+          background: #94a3b8;
         }
 
         .shortcut-label {
           position: absolute;
-          top: calc(100% + 3px);
+          top: calc(100% + 4px);
           transform: translateX(-50%);
           margin: 0;
-          padding: 2px 6px;
+          padding: 2px 7px;
           color: #64748b;
-          background: rgba(255, 255, 255, 0.9);
+          background: rgba(255, 255, 255, 0.92);
           border-radius: 999px;
           box-shadow: 0 2px 8px rgba(15, 23, 42, 0.1);
           font: 500 10.5px/1.25 Inter, ui-sans-serif, system-ui, sans-serif;
           text-align: center;
           white-space: nowrap;
           pointer-events: none;
+        }
+
+        :host([data-no-hints]) .shortcut-label {
+          display: none;
         }
 
         .event-shield {
@@ -1428,66 +1505,26 @@ ${youtubeAdSelectors.join(",\n")} {
           display: none;
         }
 
-        .vanish-layer {
-          position: fixed;
-          z-index: 2;
-          inset: 0;
-          overflow: hidden;
-          pointer-events: none;
-        }
-
-        .vanish-fragment {
-          position: fixed;
-          left: var(--x);
-          top: var(--y);
-          width: var(--size);
-          height: var(--size);
-          border-radius: 999px;
-          background: var(--color);
-          opacity: 0.76;
-          filter: blur(0.15px);
-          transform: translate3d(0, 0, 0) scale(1);
-          animation: dh-fragment-drift var(--duration) cubic-bezier(.16,.84,.28,1) forwards;
-          box-shadow: 0 0 10px color-mix(in srgb, var(--color), transparent 45%);
-          pointer-events: none;
-        }
-
-        @keyframes dh-fragment-drift {
-          0% {
-            opacity: 0;
-            transform: translate3d(0, 0, 0) scale(0.8) rotate(0deg);
-          }
-
-          12% {
-            opacity: 0.82;
-          }
-
-          70% {
-            opacity: 0.5;
-          }
-
-          100% {
-            opacity: 0;
-            filter: blur(3px);
-            transform: translate3d(var(--dx), var(--dy), 0) scale(0.12) rotate(var(--rot));
-          }
+        @media (prefers-reduced-motion: reduce) {
+          .toolbar.active, .status::before { animation: none; }
+          .highlight { transition: none; }
         }
       </style>
       <div class="highlight" part="highlight">
         <span class="label"></span>
       </div>
       <div class="event-shield" aria-hidden="true" hidden></div>
-      <div class="vanish-layer" aria-hidden="true"></div>
       <div class="toolbar" role="toolbar" aria-label="Simpl picker">
         <button class="drag-handle" type="button" title="Drag toolbar" aria-label="Drag toolbar">
           <span></span><span></span><span></span><span></span><span></span><span></span>
         </button>
         <span class="status">Click an element to hide it.</span>
-        <button class="smaller" type="button" title="Select a smaller nested element">Smaller</button>
-        <button class="larger" type="button" title="Select a larger parent element">Larger</button>
+        <button class="smaller" type="button" title="Select a smaller nested element"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>Smaller</button>
+        <button class="larger" type="button" title="Select a larger parent element"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Larger</button>
         <button class="reset-depth" type="button" title="Reset to the default element selection">Reset</button>
-        <button class="undo" type="button" title="Undo the last hidden element">Undo</button>
-        <button class="done primary" type="button" title="Leave picker mode">Done</button>
+        <span class="sep" aria-hidden="true"></span>
+        <button class="undo" type="button" title="Undo the last hidden element"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>Undo</button>
+        <button class="done primary" type="button" title="Leave picker mode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>Done</button>
         <span class="shortcut-label depth-shortcut">Shift+wheel</span>
         <span class="shortcut-label undo-shortcut">Ctrl+Z</span>
       </div>
@@ -1495,12 +1532,12 @@ ${youtubeAdSelectors.join(",\n")} {
 
     document.documentElement.appendChild(host);
     state.uiHost = host;
+    applyUiPrefs(state.uiPrefs);
     state.ui = {
       shadow,
       highlight: shadow.querySelector(".highlight"),
       label: shadow.querySelector(".label"),
       shield: shadow.querySelector(".event-shield"),
-      vanishLayer: shadow.querySelector(".vanish-layer"),
       toolbar: shadow.querySelector(".toolbar"),
       dragHandle: shadow.querySelector(".drag-handle"),
       status: shadow.querySelector(".status"),
@@ -1638,7 +1675,21 @@ ${youtubeAdSelectors.join(",\n")} {
   };
 
   const setHoverElement = (element, options = {}) => {
-    const stack = collectElementStack(element);
+    const deep = options.deep === true || Number.isInteger(state.preferredDepth);
+    if (
+      options.fromMove &&
+      element &&
+      element === state.hoverBase &&
+      (state.hoverDeep || !deep) &&
+      state.hoverStack.length
+    ) {
+      // Same element as last frame: nothing to recompute.
+      return;
+    }
+
+    const stack = collectElementStack(element, state.pointerX, state.pointerY, deep);
+    state.hoverBase = element;
+    state.hoverDeep = deep;
     if (!stack.length) {
       state.hoverElement = null;
       state.hoverStack = [];
@@ -1665,21 +1716,51 @@ ${youtubeAdSelectors.join(",\n")} {
     updateToolbar();
   };
 
+  // Skips Simpl's own overlay without toggling its styles, which forced a
+  // style recalculation on every mouse move.
   const elementFromPointIgnoringPickerUi = (x, y) => {
-    const shield = state.ui?.shield;
-    const previousPointerEvents = shield?.style.pointerEvents;
-
-    if (shield) {
-      shield.style.pointerEvents = "none";
+    for (const element of document.elementsFromPoint(x, y)) {
+      if (!isUiElement(element)) {
+        return element;
+      }
     }
+    return null;
+  };
 
-    const element = document.elementFromPoint(x, y);
-
-    if (shield) {
-      shield.style.pointerEvents = previousPointerEvents || "";
+  let hoverFrame = 0;
+  let hoverTarget = null;
+  const scheduleHover = (target = null) => {
+    hoverTarget = target;
+    if (hoverFrame) {
+      return;
     }
+    hoverFrame = requestAnimationFrame(() => {
+      hoverFrame = 0;
+      if (!state.pickerActive || state.pointerX === null || state.pointerY === null) {
+        return;
+      }
+      const element = hoverTarget || elementFromPointIgnoringPickerUi(state.pointerX, state.pointerY);
+      hoverTarget = null;
+      setHoverElement(element, { fromMove: true });
+    });
+  };
 
-    return element;
+  const ensureDeepStack = () => {
+    if (state.hoverDeep || !state.hoverBase || !state.hoverStack.length) {
+      return;
+    }
+    const current = state.hoverElement;
+    const stack = collectElementStack(state.hoverBase, state.pointerX, state.pointerY, true);
+    if (!stack.length) {
+      return;
+    }
+    state.hoverStack = stack;
+    state.hoverDeep = true;
+    const baseIndex = stack.indexOf(state.hoverBase);
+    state.defaultHoverIndex = baseIndex >= 0 ? baseIndex : stack.length - 1;
+    const currentIndex = stack.indexOf(current);
+    state.hoverIndex = currentIndex >= 0 ? currentIndex : state.defaultHoverIndex;
+    state.hoverElement = stack[state.hoverIndex];
   };
 
   const refreshHoverFromPoint = (options = {}) => {
@@ -1691,6 +1772,7 @@ ${youtubeAdSelectors.join(",\n")} {
   };
 
   const changeSelectionDepth = (delta) => {
+    ensureDeepStack();
     if (!state.hoverStack.length) {
       return;
     }
@@ -1708,6 +1790,7 @@ ${youtubeAdSelectors.join(",\n")} {
   };
 
   const resetSelectionDepth = () => {
+    ensureDeepStack();
     if (!state.hoverStack.length) {
       return;
     }
@@ -1729,8 +1812,7 @@ ${youtubeAdSelectors.join(",\n")} {
 
     const rect = element.getBoundingClientRect();
     ui.highlight.style.display = "block";
-    ui.highlight.style.left = `${Math.max(0, rect.left)}px`;
-    ui.highlight.style.top = `${Math.max(0, rect.top)}px`;
+    ui.highlight.style.transform = `translate3d(${Math.max(0, rect.left)}px, ${Math.max(0, rect.top)}px, 0)`;
     ui.highlight.style.width = `${Math.max(0, rect.width)}px`;
     ui.highlight.style.height = `${Math.max(0, rect.height)}px`;
     const depth = selectedDepthLabel();
@@ -1771,153 +1853,41 @@ ${youtubeAdSelectors.join(",\n")} {
     const enabledRules = state.rules.filter((rule) => rule.enabled !== false).length;
     const depth = selectedDepthLabel();
     state.ui.status.textContent = state.pickerActive
-      ? `Selected ${depth || "-"} - ${enabledRules} saved on this site.`
+      ? (depth
+        ? `Level ${depth} · ${enabledRules} hidden here`
+        : `Click anything to hide it · ${enabledRules} hidden here`)
       : "";
     positionShortcutLabels();
   };
 
-  const createVanishFragments = (element, rect, duration) => {
-    const ui = ensureUi();
-    const computed = getComputedStyle(element);
-    const colors = [
-      computed.backgroundColor,
-      computed.color,
-      computed.borderTopColor,
-      "#e0f2fe",
-      "#94a3b8"
-    ].filter(isVisibleColor);
-
-    const palette = colors.length ? colors : ["#cbd5e1", "#f8fafc"];
-    const area = rect.width * rect.height;
-    const count = Math.min(72, Math.max(16, Math.round(area / 3600)));
-    const fragmentSizeMax = Math.max(4, Math.min(9, Math.round(Math.min(rect.width, rect.height) / 10)));
-
-    for (let index = 0; index < count; index += 1) {
-      const fragment = document.createElement("span");
-      const size = 2 + Math.random() * fragmentSizeMax;
-      const originBias = Math.random() ** 0.55;
-      const x = rect.left + rect.width * originBias;
-      const y = rect.top + rect.height * Math.random();
-      const dx = 34 + Math.random() * 92;
-      const dy = -34 + Math.random() * 68;
-      const delay = Math.random() * 120;
-
-      fragment.className = "vanish-fragment";
-      fragment.style.setProperty("--x", `${x}px`);
-      fragment.style.setProperty("--y", `${y}px`);
-      fragment.style.setProperty("--size", `${size}px`);
-      fragment.style.setProperty("--dx", `${dx}px`);
-      fragment.style.setProperty("--dy", `${dy}px`);
-      fragment.style.setProperty("--rot", `${-60 + Math.random() * 160}deg`);
-      fragment.style.setProperty("--duration", `${duration + delay}ms`);
-      fragment.style.setProperty("--color", palette[index % palette.length]);
-      fragment.style.animationDelay = `${delay}ms`;
-      ui.vanishLayer.appendChild(fragment);
-      setTimeout(() => fragment.remove(), duration + delay + 220);
-    }
-  };
-
+  // The effect itself lives in vanish-fx.js so the settings page can preview it.
   const startVanishAnimation = (element) => {
     if (!document.contains(element) || !isSelectableElement(element) || state.vanishingElements.has(element)) {
       return null;
     }
 
-    state.vanishingElements.add(element);
-
-    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const duration = reducedMotion ? 180 : VANISH_DURATION;
-    const rect = element.getBoundingClientRect();
-    const computed = getComputedStyle(element);
-    const clone = element.cloneNode(true);
-    const appendTarget = document.body || document.documentElement;
-
     if (state.ui) {
       state.ui.highlight.style.display = "none";
     }
 
-    clone.setAttribute("data-dh-vanish-clone", "true");
-    clone.setAttribute("aria-hidden", "true");
-    clone.style.setProperty("position", "fixed", "important");
-    clone.style.setProperty("left", `${rect.left}px`, "important");
-    clone.style.setProperty("top", `${rect.top}px`, "important");
-    clone.style.setProperty("width", `${rect.width}px`, "important");
-    clone.style.setProperty("height", `${rect.height}px`, "important");
-    clone.style.setProperty("max-width", "none", "important");
-    clone.style.setProperty("max-height", "none", "important");
-    clone.style.setProperty("min-width", "0", "important");
-    clone.style.setProperty("min-height", "0", "important");
-    clone.style.setProperty("margin", "0", "important");
-    clone.style.setProperty("inset", "auto", "important");
-    clone.style.setProperty("z-index", "2147483646", "important");
-    clone.style.setProperty("pointer-events", "none", "important");
-    clone.style.setProperty("box-sizing", computed.boxSizing || "border-box", "important");
-    clone.style.setProperty("display", computed.display === "none" ? "block" : computed.display, "important");
-    clone.style.setProperty("overflow", computed.overflow === "visible" ? "hidden" : computed.overflow, "important");
-    clone.style.setProperty("transform-origin", "center center", "important");
-    clone.style.setProperty("will-change", "opacity, transform, filter, clip-path", "important");
-    clone.style.setProperty("backface-visibility", "hidden", "important");
-    appendTarget.appendChild(clone);
-
-    if (!reducedMotion) {
-      createVanishFragments(element, rect, duration);
+    const fx = globalThis.SimplVanish;
+    const run = fx?.play(element, {
+      style: state.uiPrefs.vanish,
+      accent: state.uiPrefs.accent,
+      collapse: state.uiPrefs.collapse !== false
+    });
+    if (!run) {
+      return null;
     }
 
-    const animation = clone.animate(
-      reducedMotion
-        ? [
-            { opacity: 1 },
-            { opacity: 0 }
-          ]
-        : [
-            {
-              opacity: 1,
-              filter: "blur(0px) saturate(1)",
-              transform: "translate3d(0, 0, 0) scale(1)",
-              clipPath: "inset(0 0 0 0)"
-            },
-            {
-              opacity: 0.78,
-              filter: "blur(0.6px) saturate(0.9)",
-              transform: "translate3d(4px, -1px, 0) scale(0.998)",
-              clipPath: "inset(0 0 0 4%)",
-              offset: 0.24
-            },
-            {
-              opacity: 0.32,
-              filter: "blur(3.5px) saturate(0.62)",
-              transform: "translate3d(18px, -5px, 0) scale(0.99)",
-              clipPath: "inset(0 0 0 20%)",
-              offset: 0.68
-            },
-            {
-              opacity: 0,
-              filter: "blur(10px) saturate(0.28)",
-              transform: "translate3d(40px, -11px, 0) scale(0.975)",
-              clipPath: "inset(0 0 0 48%)"
-            }
-          ],
-      {
-        duration,
-        easing: "cubic-bezier(.17,.84,.22,1)",
-        fill: "forwards"
-      }
-    );
-
-    const cleanup = () => {
-      clone.remove();
-      state.vanishingElements.delete(element);
-    };
-
-    const finished = animation.finished
-      .catch(() => sleep(duration))
-      .then(cleanup);
-
+    state.vanishingElements.add(element);
+    const release = () => state.vanishingElements.delete(element);
+    const finished = run.finished.then(release);
     return {
       finished,
       cancel: () => {
-        animation.cancel();
-        cleanup();
-        state.vanishingElements.delete(element);
+        run.cancel();
+        release();
       }
     };
   };
@@ -1968,7 +1938,7 @@ ${youtubeAdSelectors.join(",\n")} {
     }
     state.pointerX = event.clientX;
     state.pointerY = event.clientY;
-    setHoverElement(event.target);
+    scheduleHover(event.target);
   };
 
   const onMouseMove = (event) => {
@@ -1977,13 +1947,14 @@ ${youtubeAdSelectors.join(",\n")} {
     }
     state.pointerX = event.clientX;
     state.pointerY = event.clientY;
-    setHoverElement(event.target);
+    scheduleHover(event.target);
   };
 
+  // At most one hover update per frame, however fast the mouse moves.
   const onShieldPointerMove = (event) => {
     state.pointerX = event.clientX;
     state.pointerY = event.clientY;
-    refreshHoverFromPoint();
+    scheduleHover();
   };
 
   const onClick = async (event) => {
@@ -2364,6 +2335,10 @@ ${youtubeAdSelectors.join(",\n")} {
     if (changes[STORE_KEY]) {
       const sites = changes[STORE_KEY].newValue || {};
       applyRules(sites[siteKey]?.rules || []);
+    }
+
+    if (changes[UI_PREFS_KEY]) {
+      applyUiPrefs(changes[UI_PREFS_KEY].newValue);
     }
   };
 
