@@ -719,7 +719,8 @@
         [YOUTUBE_PREVIEW_KEY]: state.youtubePreviewEnabled,
         [YOUTUBE_AD_FILTERS_KEY]: state.youtubeAdFiltersEnabled,
         [YOUTUBE_PREFS_KEY]: state.youtubePrefs,
-        [UI_PREFS_KEY]: state.prefs
+        [UI_PREFS_KEY]: state.prefs,
+        [STRICT_ADS_KEY]: state.adsEnabled
       }, null, 2)
     ], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -755,6 +756,10 @@
         next[UI_PREFS_KEY] = { ...UI_PREF_DEFAULTS, ...data[UI_PREFS_KEY] };
       }
       await storageSet(next);
+      if (typeof data[STRICT_ADS_KEY] === "boolean" && data[STRICT_ADS_KEY] !== state.adsEnabled) {
+        // Goes through the background so the network rules switch too.
+        await chrome.runtime.sendMessage({ type: "SIMPL_SET_ADBLOCK_ENABLED", enabled: data[STRICT_ADS_KEY] }).catch(() => {});
+      }
       state.selectedHost = "";
       await load();
       const siteCount = Object.keys(next[STORE_KEY]).length;
