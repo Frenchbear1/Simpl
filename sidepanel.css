@@ -118,12 +118,14 @@ h3 {
 
 main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 12px;
 }
 
 .card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 12px;
   border: 1px solid var(--line);
@@ -386,6 +388,7 @@ button.link:hover {
 
 .actions-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   margin: 0;
   padding: 0;
@@ -417,6 +420,7 @@ button.link:hover {
 }
 
 .actions-list code {
+  min-width: 0;
   overflow: hidden;
   font: 11.5px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   text-overflow: ellipsis;
