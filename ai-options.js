@@ -132,7 +132,7 @@
       }
       const sub = document.createElement("p");
       sub.className = "hint";
-      const model = config.model || state.settings.models?.[id] || "no model chosen";
+      const model = state.settings.models?.[id] || config.model || "no model chosen";
       sub.textContent = `Model: ${model}${config.apiKey ? ` · key …${config.apiKey.slice(-4)}` : ""}${config.testedAt ? ` · tested ${formatDate(config.testedAt)}` : ""}`;
       const row = document.createElement("div");
       row.className = "row";
@@ -397,7 +397,7 @@
     if (providerId) {
       const meta = P.PROVIDERS[providerId];
       const config = state.providers[providerId] || {};
-      state.wizard = { step, providerId, key: config.apiKey || "", baseUrl: config.baseUrl || meta.defaultBaseUrl || "", models: [], model: config.model || "" };
+      state.wizard = { step, providerId, key: config.apiKey || "", baseUrl: config.baseUrl || meta.defaultBaseUrl || "", models: [], model: state.settings.models?.[providerId] || config.model || "" };
       if (step === 4) {
         setStep(4);
         showLine($("modelResult"), "Loading models…", "info");
@@ -577,6 +577,7 @@
     fragment.querySelector(".p-title").textContent = preset.title;
     fragment.querySelector(".p-category").textContent = preset.category;
     fragment.querySelector(".p-js").hidden = !preset.js;
+    fragment.querySelector(".p-review").hidden = !preset.needsReview;
     fragment.querySelector(".p-broken").hidden = !broken;
     fragment.querySelector(".p-description").textContent = preset.description || preset.request || "";
     const parts = [
@@ -636,7 +637,8 @@
       const imported = AI.parsePresetImport(data, state.presets);
       for (const preset of imported) state.presets[preset.id] = preset;
       await savePresets();
-      showLine($("presetMessage"), `Imported ${imported.length} preset${imported.length === 1 ? "" : "s"}.`, "ok");
+      const withJs = imported.filter((preset) => preset.js).length;
+      showLine($("presetMessage"), `Imported ${imported.length} preset${imported.length === 1 ? "" : "s"}.${withJs ? ` ${withJs} contain${withJs === 1 ? "s" : ""} JavaScript and won't run until you open Edit and review the code.` : ""}`, withJs ? "info" : "ok");
     } catch (error) {
       showLine($("presetMessage"), error.message || "That file could not be imported.", "bad");
     } finally {
@@ -668,6 +670,7 @@
     $("editUndoJs").value = preset.undoJs || "";
     $("editError").hidden = true;
     $("restoreVersion").hidden = !preset.history?.length;
+    $("dialogSave").textContent = preset.needsReview ? "I've reviewed the JavaScript, save" : "Save changes";
     $("restoreVersion").title = preset.history?.[0] ? `${preset.history[0].reason}, ${formatDate(preset.history[0].savedAt)}` : "";
     dialog.showModal();
   };
@@ -722,6 +725,7 @@
       js: plan.js,
       undoJs: plan.undoJs,
       history,
+      needsReview: false, // the user has now seen and saved the code
       updatedAt: AI.nowIso()
     });
     await savePresets();
@@ -777,6 +781,10 @@
     const repair = state.repair;
     if (!repair?.plan) return;
     try {
+      if (repair.wasActive === undefined) {
+        const listed = await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_LIST_ACTIVE" }).catch(() => null);
+        repair.wasActive = Boolean(listed?.active?.some((mod) => mod.presetId === repair.id));
+      }
       await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_UNDO_PRESET", presetId: repair.id });
       if (repair.modId) await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_UNDO", modId: repair.modId });
       const result = await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_APPLY", plan: repair.plan, label: "Repair test", kind: "preview" });
@@ -818,7 +826,9 @@
     const repair = state.repair;
     if (repair?.modId && repair.tabId) {
       await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_UNDO", modId: repair.modId }).catch(() => {});
-      await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_RUN_PRESET", presetId: repair.id }).catch(() => {});
+      if (repair.wasActive) {
+        await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_RUN_PRESET", presetId: repair.id }).catch(() => {});
+      }
     }
     repairDialog.close();
   });

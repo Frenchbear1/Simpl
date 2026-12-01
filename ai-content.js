@@ -438,7 +438,8 @@
       return `${selectorFor(frame)} host=${host || "inline"} ${Math.round(rect.width)}x${Math.round(rect.height)}`;
     });
     return {
-      url: location.href.split("#")[0].slice(0, 300),
+      // Origin and path only: query strings can carry reset tokens or OAuth codes.
+      url: `${location.origin}${location.pathname}`.slice(0, 300),
       title: AI.clampText(document.title, 120),
       lang: document.documentElement.lang || "",
       viewport: `${innerWidth}x${innerHeight}`,
@@ -471,10 +472,22 @@
     return action._records;
   };
 
+  // The inline value each property had before any Simpl AI change touched it,
+  // so modifications can be undone in any order without clobbering each other.
+  const styleOriginals = new WeakMap();
+
   const setStyle = (el, record, prop, value, important = true) => {
     if (!record.styles) record.styles = {};
+    let originals = styleOriginals.get(el);
+    if (!originals) {
+      originals = {};
+      styleOriginals.set(el, originals);
+    }
+    if (!(prop in originals)) {
+      originals[prop] = [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)];
+    }
     if (!(prop in record.styles)) {
-      record.styles[prop] = [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)];
+      record.styles[prop] = originals[prop];
     }
     if (el.style.getPropertyValue(prop) !== value || (important && el.style.getPropertyPriority(prop) !== "important")) {
       el.style.setProperty(prop, value, important ? "important" : "");
@@ -482,7 +495,9 @@
   };
 
   const restoreStyles = (el, record) => {
-    for (const [prop, [value, priority]] of Object.entries(record.styles || {})) {
+    const originals = styleOriginals.get(el) || {};
+    for (const prop of Object.keys(record.styles || {})) {
+      const [value, priority] = originals[prop] || record.styles[prop];
       if (value) {
         el.style.setProperty(prop, value, priority);
       } else {
@@ -534,6 +549,13 @@
     record.reapplied = (record.reapplied || 0) + 1;
   };
 
+  const revealElement = (el, record) => {
+    if (el.hasAttribute("hidden")) el.removeAttribute("hidden");
+    if (getComputedStyle(el).display === "none") setStyle(el, record, "display", "revert");
+    if (getComputedStyle(el).display === "none") setStyle(el, record, "display", "block");
+    if (getComputedStyle(el).visibility === "hidden") setStyle(el, record, "visibility", "visible");
+  };
+
   // Applies one action to one element. Returns true when something changed.
   const applyToElement = (action, el, mod) => {
     const map = records(action);
@@ -541,6 +563,7 @@
       const existing = map.get(el);
       // Re-assert idempotent visual changes that the site may have reverted.
       if (action.type === "hide") setStyle(el, existing, "display", "none");
+      if (action.type === "show") revealElement(el, existing);
       if (action.type === "style") {
         for (const [prop, value] of Object.entries(action.styles)) setStyle(el, existing, prop, value, action.important);
       }
@@ -554,10 +577,7 @@
         break;
       case "show":
         record.hiddenAttr = el.hasAttribute("hidden");
-        el.removeAttribute("hidden");
-        if (getComputedStyle(el).display === "none") setStyle(el, record, "display", "revert");
-        if (getComputedStyle(el).display === "none") setStyle(el, record, "display", "block");
-        if (getComputedStyle(el).visibility === "hidden") setStyle(el, record, "visibility", "visible");
+        revealElement(el, record);
         break;
       case "remove":
         record.parent = el.parentNode;
@@ -611,7 +631,8 @@
         break;
       }
       case "media": {
-        record.prev = { playbackRate: el.playbackRate, muted: el.muted, volume: el.volume, loop: el.loop, controls: el.controls };
+        record.prev = { playbackRate: el.playbackRate, muted: el.muted, volume: el.volume, loop: el.loop, controls: el.controls, paused: el.paused, currentTime: el.currentTime };
+        record.oneShot = ["pause", "play", "seek", "skip"].includes(action.op);
         const value = action.value;
         if (action.op === "pause") el.pause?.();
         else if (action.op === "play") el.play?.().catch(() => {});
@@ -688,6 +709,15 @@
             // ignore
           }
         }
+        if (record.oneShot && record.prev) {
+          try {
+            if (action.op === "seek" || action.op === "skip") el.currentTime = record.prev.currentTime;
+            if (record.prev.paused && !el.paused) el.pause();
+            else if (!record.prev.paused && el.paused) el.play?.().catch(() => {});
+          } catch {
+            // ignore
+          }
+        }
         if (record.pip && document.pictureInPictureElement === el) document.exitPictureInPicture?.().catch(() => {});
         break;
       default:
@@ -698,13 +728,17 @@
   const runAction = (action, mod) => {
     if (action.type === "scroll") {
       if (!action._done) {
-        action._done = true;
-        action._prevY = scrollY;
         if (action.selector) {
-          const target = safeQueryAll(action.selector).nodes[0];
-          target?.scrollIntoView({ behavior: "smooth", block: "start" });
-          return { matched: target ? 1 : 0, error: "" };
+          const { nodes, error } = safeQueryAll(action.selector);
+          // Keep retrying until the target exists; only then count it as done.
+          if (!nodes[0]) return { matched: 0, error };
+          action._prevY = scrollY;
+          action._done = true;
+          nodes[0].scrollIntoView({ behavior: "smooth", block: "start" });
+          return { matched: 1, error: "" };
         }
+        action._prevY = scrollY;
+        action._done = true;
         scrollTo({ top: action.y ?? 0, behavior: "smooth" });
       }
       return { matched: 1, error: "" };
@@ -844,6 +878,18 @@
     return { ok: true, modId: mod.id, report, label: mod.label };
   };
 
+  // After an undo, put back what the still-active changes set on shared elements.
+  const reassertRemaining = () => {
+    for (const id of state.order) {
+      const other = state.mods.get(id);
+      if (!other) continue;
+      for (const action of other.actions) {
+        if (!["hide", "show", "style"].includes(action.type)) continue;
+        for (const el of records(action).keys()) applyToElement(action, el, other);
+      }
+    }
+  };
+
   const undoMod = async (modId) => {
     const mod = state.mods.get(modId);
     if (!mod) return { ok: false, error: "That change is no longer active on this page." };
@@ -859,6 +905,7 @@
       records(action).clear();
     }
     document.getElementById(`${STYLE_PREFIX}${mod.id}`)?.remove();
+    reassertRemaining();
     let needsReload = false;
     let jsUndo = null;
     if (mod.jsRan) {
@@ -902,7 +949,7 @@
     try {
       const data = await chrome.storage.local.get(KEYS.presetStatus);
       const map = data[KEYS.presetStatus] || {};
-      map[presetId] = { ...status, at: new Date().toISOString(), url: location.href.split("#")[0].slice(0, 200) };
+      map[presetId] = { ...status, at: new Date().toISOString(), url: `${location.origin}${location.pathname}`.slice(0, 200) };
       await chrome.storage.local.set({ [KEYS.presetStatus]: map });
     } catch {
       // ignore
@@ -932,7 +979,8 @@
     const [local, sync] = await Promise.all([storageGet("local", KEYS.presets), storageGet("sync", KEYS.settings)]);
     state.settings = { ...AI.DEFAULT_SETTINGS, ...(sync[KEYS.settings] || {}) };
     const presets = AI.presetsForUrl(local[KEYS.presets], location.href);
-    const wanted = new Map(presets.filter((p) => p.enabled && p.autoRun && state.settings.autoRunPresets).map((p) => [p.id, p]));
+    // Imported presets with JavaScript wait until the user has reviewed the code.
+    const wanted = new Map(presets.filter((p) => p.enabled && p.autoRun && state.settings.autoRunPresets && !(p.needsReview && p.js)).map((p) => [p.id, p]));
 
     // Undo auto-run presets that no longer apply (SPA navigation, edits, disabling).
     for (const mod of activeList()) {
@@ -1063,6 +1111,9 @@
         const data = await storageGet("local", KEYS.presets);
         const preset = data[KEYS.presets]?.[message.presetId];
         if (!preset || preset.deleted) return { ok: false, error: "Preset not found." };
+        if (preset.needsReview && preset.js) {
+          return { ok: false, error: "This imported preset contains JavaScript. Review it in Settings → Presets → Edit before running it." };
+        }
         for (const mod of activeList().filter((m) => m.presetId === preset.id)) await undoMod(mod.modId);
         return runPreset(preset, "preset");
       }

@@ -43,7 +43,8 @@
       throw new Error("Set up an AI provider first (Simpl settings → AI).");
     }
     const config = { ...(providers[providerId] || {}) };
-    config.model = config.model || settings.models?.[providerId] || "";
+    // The synced choice wins so changing the model on one computer updates the others.
+    config.model = settings.models?.[providerId] || config.model || "";
     if (meta.needsKey && !config.apiKey) {
       throw new Error(`Add your ${meta.short} API key on this computer (Simpl settings → AI).`);
     }
@@ -479,7 +480,7 @@ Rules:
   const recordHistory = async (entry) => {
     const data = await local.get(KEYS.history);
     const list = Array.isArray(data[KEYS.history]) ? data[KEYS.history] : [];
-    list.unshift({ ...entry, at: AI.nowIso(), url: String(entry.url || "").slice(0, 200) });
+    list.unshift({ ...entry, at: AI.nowIso(), url: AI.stripQuery(entry.url) });
     await local.set({ [KEYS.history]: list.slice(0, 50) });
   };
 
@@ -746,7 +747,14 @@ Rules:
         if (remote?.settings && Date.parse(remote.settings.updatedAt || 0) > Date.parse(settings.updatedAt || 0)) {
           const incoming = { ...remote.settings };
           delete incoming.googleClientId;
-          await sync.set({ [KEYS.settings]: { ...settings, ...incoming } });
+          applyingRemote = true;
+          try {
+            await sync.set({ [KEYS.settings]: { ...settings, ...incoming } });
+          } finally {
+            setTimeout(() => {
+              applyingRemote = false;
+            }, 50);
+          }
         }
         if (remote?.encryptedKeys) {
           const mine = (await sync.get(KEYS.encryptedKeys))[KEYS.encryptedKeys];
@@ -823,6 +831,12 @@ Rules:
     }, 3000);
   };
 
+  let driveTimer = 0;
+  const scheduleDriveSync = () => {
+    clearTimeout(driveTimer);
+    driveTimer = setTimeout(() => driveSync().catch(() => {}), 3000);
+  };
+
   let keyTimer = 0;
   const scheduleKeyPush = () => {
     clearTimeout(keyTimer);
@@ -837,6 +851,9 @@ Rules:
     }
     if (area === "local" && changes[KEYS.providers] && !applyingRemote) {
       scheduleKeyPush();
+    }
+    if (area === "sync" && changes[KEYS.settings] && !applyingRemote) {
+      scheduleDriveSync();
     }
     if (area === "sync" && changes[KEYS.presetChunkMeta]) {
       pullPresetsFromChromeSync().catch(() => {});

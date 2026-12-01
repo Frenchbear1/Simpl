@@ -252,6 +252,19 @@ const main = async () => {
     assert.equal(await page.evaluate(() => document.body.dataset.marked), undefined);
     console.log("✓ JavaScript changes run in the page world and undo via undoJs");
 
+    // Out-of-order undo of two changes that touch the same style, plus media and scroll undo
+    const both = await page.evaluate(() => getComputedStyle(document.querySelector("h1")).display);
+    const a = await panel.evaluate((id) => chrome.tabs.sendMessage(id, { type: "SIMPL_AI_APPLY", plan: { actions: [{ type: "hide", selector: "h1" }] }, label: "A" }), tabId);
+    const b = await panel.evaluate((id) => chrome.tabs.sendMessage(id, { type: "SIMPL_AI_APPLY", plan: { actions: [{ type: "hide", selector: "h1" }, { type: "media", selector: "#clip", op: "seek", value: 0 }] }, label: "B" }), tabId);
+    await panel.evaluate(([id, modId]) => chrome.tabs.sendMessage(id, { type: "SIMPL_AI_UNDO", modId }), [tabId, a.modId]);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("h1")).display), "none", "B still hides after undoing A first");
+    await panel.evaluate(([id, modId]) => chrome.tabs.sendMessage(id, { type: "SIMPL_AI_UNDO", modId }), [tabId, b.modId]);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("h1")).display), both, "fully restored after both undos");
+    assert.equal(await page.evaluate(() => document.querySelector("h1").getAttribute("style")), null);
+    const late = await panel.evaluate((id) => chrome.tabs.sendMessage(id, { type: "SIMPL_AI_APPLY", plan: { actions: [{ type: "scroll", selector: "#late-anchor" }] }, label: "Scroll" }), tabId);
+    assert.equal(late.report.actions[0].matched, 0, "scroll to a missing target is not reported as done");
+    console.log("✓ out-of-order undo keeps the other change; scroll waits for its target");
+
     // Options pages render
     const options = await context.newPage();
     options.on("pageerror", (error) => errors.push(`options: ${error.message}`));
