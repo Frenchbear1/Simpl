@@ -17,6 +17,7 @@
     keyVault: "simpl_ai_key_vault", // { salt, keyRaw } derived AES key for encrypted key sync
     driveState: "simpl_ai_drive_state", // { connected, fileId, lastSyncAt, lastError, email }
     history: "simpl_ai_history", // recent requests on this computer
+    missingBaseline: "simpl_ai_missing_baseline", // { "presetId|url": { count, version } } parts not found per page
     // chrome.storage.sync (lightweight, follows the Chrome profile)
     settings: "simpl_ai_settings",
     encryptedKeys: "simpl_ai_keys_encrypted",
@@ -44,6 +45,7 @@
     confirmJavaScript: true,
     allowJavaScript: true,
     scanDetail: "standard", // "quick" | "standard" | "deep"
+    contextMode: "focused", // "focused" sends only the relevant parts of the page, "full" sends the whole scan
     includeTextSnippets: true,
     syncPresetsWithChrome: true,
     syncKeysEncrypted: false,
@@ -715,6 +717,204 @@
     return copy;
   };
 
+  // ------------------------------------------------------------ focused context
+  // Sending the whole page scan with every request costs a lot of tokens. These
+  // helpers keep only the parts of a scan that relate to what the user asked.
+
+  const STOP_WORDS = new Set(("the and for with this that from into onto over under when then than them they their there these those what which while " +
+    "make makes made can could would should will want please also just only all any some more less very really page site website web " +
+    "change changes changed add adds get set put use using let lets thing things stuff here like keep look looks way one two " +
+    "div span section article main body html class element elements part parts item items area box boxes").split(/\s+/));
+
+  // Words people use for parts of a page, mapped to what those parts are usually called in markup.
+  const SYNONYMS = {
+    sidebar: ["aside", "sidebar", "side", "rail", "complementary", "secondary"],
+    side: ["aside", "sidebar", "side", "rail", "complementary"],
+    comment: ["comment", "discussion", "replies", "reply", "disqus"],
+    ad: ["ad", "ads", "advert", "sponsor", "promo", "promoted", "dfp", "gpt"],
+    advert: ["ad", "ads", "advert", "sponsor", "promo"],
+    sponsor: ["sponsor", "promo", "promoted", "ad"],
+    header: ["header", "banner", "masthead", "topbar", "navbar"],
+    top: ["header", "banner", "masthead", "topbar", "navbar"],
+    footer: ["footer", "contentinfo"],
+    bottom: ["footer", "contentinfo"],
+    nav: ["nav", "menu", "navigation"],
+    menu: ["nav", "menu", "navigation", "drawer"],
+    popup: ["modal", "dialog", "popup", "overlay", "consent"],
+    "pop-up": ["modal", "dialog", "popup", "overlay", "consent"],
+    cookie: ["cookie", "consent", "gdpr", "cmp", "onetrust", "privacy"],
+    banner: ["banner", "consent", "notice", "alert", "promo"],
+    video: ["video", "player", "media"],
+    player: ["video", "player", "media"],
+    short: ["short", "shorts", "reel"],
+    recommend: ["recommend", "related", "suggest", "upnext", "secondary"],
+    related: ["related", "recommend", "suggest"],
+    newsletter: ["newsletter", "subscribe", "signup"],
+    chat: ["chat", "intercom", "drift", "widget", "messenger"],
+    notification: ["notification", "toast", "alert", "bell"],
+    search: ["search", "query"],
+    logo: ["logo", "brand"],
+    feed: ["feed", "timeline", "stream"],
+    article: ["article", "post", "story", "content"],
+    text: ["article", "content", "prose", "post"]
+  };
+
+  const FOCUS_TOPICS = {
+    media: /video|audio|player|speed|playback|mute|volume|loop|caption|subtitle|picture.in|\bpip\b|autoplay|seek|skip|rewind|forward/,
+    overlays: /pop.?up|cookie|consent|banner|modal|dialog|overlay|sticky|fixed|floating|newsletter|subscribe|paywall|chat|notification|toast|annoy/,
+    buttons: /button|click|skip|dismiss|close|press|toggle|expand|load more|show more|tap/,
+    inputs: /\bform|input|field|search|textarea|typ(e|ing)|fill|login|sign.?in|password/,
+    iframes: /iframe|embed|frame|\bads?\b|advert|widget/,
+    styles: /dark|light mode|theme|colou?r|font|text|size|bigger|larger|smaller|read|contrast|spacing|width|wide|narrow|layout|background|style|look/,
+    javascript: /shortcut|hotkey|keyboard|\bkey\b|script|function|timer|automatic|\bapi\b|javascript/,
+    whole: /whole|entire|everything|all (the )?text|every page|dark mode|light mode|font|theme|zoom/
+  };
+
+  const stem = (word) => word.replace(/(ies)$/, "y").replace(/(ing|ed|es|s)$/, "") || word;
+
+  const focusTerms = (text) => {
+    const terms = new Set();
+    const words = String(text || "").toLowerCase().split(/[^a-z0-9-]+/).filter((w) => w.length >= 2);
+    for (const raw of words) {
+      const word = stem(raw);
+      for (const [key, list] of Object.entries(SYNONYMS)) {
+        if (word === key || raw === key || (word.length >= 4 && key.startsWith(word))) list.forEach((term) => terms.add(term));
+      }
+      if (word.length >= 3 && !STOP_WORDS.has(word) && !STOP_WORDS.has(raw)) terms.add(word);
+    }
+    return [...terms];
+  };
+
+  const focusTopics = (text) => {
+    const lower = String(text || "").toLowerCase();
+    return Object.fromEntries(Object.entries(FOCUS_TOPICS).map(([name, pattern]) => [name, pattern.test(lower)]));
+  };
+
+  // Short terms such as "ad" only count as whole tokens; longer ones may be part of a class name.
+  const lineMatches = (line, terms) => {
+    const lower = line.toLowerCase();
+    return terms.some((term) => (term.length <= 3
+      ? new RegExp(`(^|[^a-z0-9])${term}([^a-z0-9]|$)`).test(lower)
+      : lower.includes(term)));
+  };
+
+  const outlineDepth = (line) => (line.match(/^ */)[0].length / 2) | 0;
+
+  // Keeps matching outline lines, their ancestors and a few levels below them,
+  // plus the top of the page so the AI still sees the overall structure.
+  const focusOutline = (outline, terms, { skeletonDepth = 2, maxChars = 9000, keepMatches = true } = {}) => {
+    const lines = String(outline || "").split("\n").filter(Boolean);
+    const keep = new Set();
+    const depths = lines.map(outlineDepth);
+    lines.forEach((line, index) => {
+      if (depths[index] <= skeletonDepth && !line.trim().startsWith("×") && !line.trim().startsWith("…")) keep.add(index);
+    });
+    let matches = 0;
+    if (keepMatches && terms.length) {
+      lines.forEach((line, index) => {
+        if (!lineMatches(line, terms)) return;
+        matches += 1;
+        keep.add(index);
+        // ancestors
+        let depth = depths[index];
+        for (let back = index - 1; back >= 0 && depth > 0; back -= 1) {
+          if (depths[back] < depth) {
+            keep.add(back);
+            depth = depths[back];
+          }
+        }
+        // descendants, two levels deep, at most 30 lines
+        let taken = 0;
+        for (let next = index + 1; next < lines.length && depths[next] > depths[index] && taken < 30; next += 1) {
+          if (depths[next] <= depths[index] + 2) {
+            keep.add(next);
+            taken += 1;
+          }
+        }
+      });
+    }
+    const kept = [...keep].sort((a, b) => a - b);
+    const out = [];
+    let previous = -1;
+    let size = 0;
+    for (const index of kept) {
+      if (previous >= 0 && index > previous + 1) out.push(`${"  ".repeat(depths[index])}⋯`);
+      out.push(lines[index]);
+      size += lines[index].length + 1;
+      previous = index;
+      if (size > maxChars) {
+        out.push("… (focused outline cut to fit)");
+        break;
+      }
+    }
+    return { outline: out.join("\n"), matches, total: lines.length, kept: kept.length };
+  };
+
+  const filterEntries = (list, terms, limit) => {
+    if (!Array.isArray(list)) return [];
+    const text = (item) => (typeof item === "string" ? item : JSON.stringify(item));
+    return list.filter((item) => lineMatches(text(item), terms)).slice(0, limit);
+  };
+
+  // Returns a smaller copy of a scan that only keeps what relates to `request`.
+  const focusScan = (scan, request, { maxOutlineChars = 9000 } = {}) => {
+    const terms = focusTerms(request);
+    const topics = focusTopics(request);
+    const selected = Array.isArray(scan.selected) && scan.selected.length > 0;
+    const focus = focusOutline(scan.outline, terms, {
+      skeletonDepth: selected ? 1 : topics.whole ? 3 : 2,
+      maxChars: maxOutlineChars,
+      keepMatches: !selected
+    });
+    const js = scan.javascript || {};
+    const keepJs = topics.javascript || topics.media;
+    const out = {
+      ...scan,
+      outline: focus.outline,
+      headings: (scan.headings || []).slice(0, 12),
+      media: topics.media ? scan.media : filterEntries(scan.media, terms, 4),
+      overlays: topics.overlays ? scan.overlays : filterEntries(scan.overlays, terms, 6),
+      iframes: topics.iframes ? scan.iframes : filterEntries(scan.iframes, terms, 4),
+      interactive: {
+        ...(scan.interactive || {}),
+        buttons: topics.buttons ? (scan.interactive?.buttons || []).slice(0, 30) : filterEntries(scan.interactive?.buttons, terms, 12),
+        inputs: topics.inputs ? scan.interactive?.inputs || [] : filterEntries(scan.interactive?.inputs, terms, 8),
+        forms: topics.inputs ? scan.interactive?.forms || [] : []
+      },
+      styles: topics.styles ? scan.styles : { ...(scan.styles || {}), rootVariables: {}, stylesheets: [] },
+      javascript: keepJs ? js : { frameworks: js.frameworks || [], globals: [], playerApis: [], csp: js.csp || "" },
+      customElements: keepJs ? scan.customElements : [],
+      focus: {
+        terms: terms.slice(0, 20),
+        matchedLines: focus.matches,
+        keptLines: focus.kept,
+        totalLines: focus.total
+      }
+    };
+    return out;
+  };
+
+  // ------------------------------------------------------------ missing parts per page
+  // Remembers how many parts of a preset were missing on each page, so the
+  // on-page warning only appears when that number goes up.
+
+  const MISSING_BASELINE_LIMIT = 500;
+
+  const noteMissingCount = (map, { presetId, url, count, version = "" }) => {
+    const next = isPlainObject(map) ? { ...map } : {};
+    const key = `${presetId}|${String(url || "").slice(0, 200)}`;
+    const previous = next[key];
+    const known = Boolean(previous) && previous.version === version;
+    const notify = known && count > previous.count;
+    next[key] = { count: Math.max(0, Number(count) || 0), version, at: nowIso() };
+    const keys = Object.keys(next);
+    if (keys.length > MISSING_BASELINE_LIMIT) {
+      keys.sort((a, b) => String(next[a].at).localeCompare(String(next[b].at)));
+      for (const old of keys.slice(0, keys.length - MISSING_BASELINE_LIMIT)) delete next[old];
+    }
+    return { map: next, notify, previous: known ? previous.count : null, firstVisit: !known };
+  };
+
   root.SimplAI = Object.freeze({
     KEYS,
     CATEGORIES,
@@ -751,6 +951,11 @@
     exportPresets,
     parsePresetImport,
     chunkString,
-    compactPresetForSync
+    compactPresetForSync,
+    focusTerms,
+    focusTopics,
+    focusOutline,
+    focusScan,
+    noteMissingCount
   });
 })();

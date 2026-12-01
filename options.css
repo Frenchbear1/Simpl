@@ -1058,3 +1058,20 @@ kbd {
     margin-left: 0;
   }
 }
+
+.choice.recommended {
+  border-color: #38a3d1;
+}
+
+.choice .badge {
+  margin-left: 4px;
+  color: #075985;
+  font-weight: 700;
+  vertical-align: 1px;
+}
+
+.model-note {
+  margin: 6px 0 0;
+  color: #64748b;
+  font-size: 12px;
+}

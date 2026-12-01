@@ -146,6 +146,92 @@ test("provider catalog is complete", () => {
   }
 });
 
+test("model list: unsuitable models are hidden, cheapest first, Particle-1 recommended", () => {
+  const ranked = P.rankModels("openrouter", [
+    { id: "openai/gpt-5", context: 400000, free: false, price: 11.25 },
+    { id: "qwen/qwen3-coder", context: 262000, free: false, price: 1.2 },
+    { id: "meta-llama/llama-3.2-1b-instruct", context: 131000, free: false, price: 0.01 },
+    { id: "openai/text-embedding-3-small", context: 8000, free: false, price: 0.02 },
+    { id: "google/gemini-2.5-flash-image", context: 32000, free: false, price: 2 },
+    { id: "tiny/old-model", context: 4096, free: true, price: 0 },
+    { id: "deepseek/deepseek-chat:free", context: 163000, free: true, price: 0 },
+    { id: "particle-ai/particle-1:free", context: 1000000, free: true, price: 0 }
+  ]);
+  assert.equal(ranked.map((m) => m.id).join(","), "particle-ai/particle-1:free,deepseek/deepseek-chat:free,qwen/qwen3-coder,openai/gpt-5");
+  assert.equal(ranked[0].recommended, true);
+  const gemini = P.rankModels("gemini", [{ id: "gemini-2.5-pro" }, { id: "gemini-2.5-flash" }, { id: "gemma-3-4b-it" }, { id: "gemini-embedding-001" }]);
+  assert.equal(gemini.map((m) => m.id).join(","), "gemini-2.5-flash,gemini-2.5-pro");
+  assert.equal(P.PROVIDER_ORDER[0], "openrouter");
+});
+
+test("focused context keeps only the relevant parts of the page", () => {
+  const outline = [
+    "body",
+    "  header#masthead",
+    "    nav.top-menu",
+    "      a.logo \"Home\"",
+    "  div.layout",
+    "    main#content",
+    "      article.post",
+    ...Array.from({ length: 200 }, (_, i) => `        p.para \"Paragraph ${i}\"`),
+    "      section#comments.comment-list",
+    "        div.comment \"Nice post\"",
+    "        div.comment \"Thanks\"",
+    "    aside#sidebar.rail",
+    "      div.widget \"Trending\"",
+    "  footer.site-footer"
+  ].join("\n");
+  const scan = {
+    url: "https://example.com/post",
+    outline,
+    headings: [],
+    media: [{ selector: "video", tag: "video" }],
+    overlays: [{ selector: "div.cookie-banner", text: "We use cookies" }],
+    iframes: ["iframe.ad host=ads.example 300x250"],
+    interactive: { buttons: ["button.close \"Close\"", "button.share \"Share\""], inputs: [], forms: [] },
+    styles: { font: "Inter", rootVariables: { "--x": "1" }, stylesheets: ["a.css"] },
+    javascript: { frameworks: ["React"], globals: ["player {play}"] }
+  };
+  const focused = AI.focusScan(scan, "hide the comments section");
+  assert.ok(focused.outline.length < outline.length / 3, "outline is much smaller");
+  assert.match(focused.outline, /section#comments/);
+  assert.match(focused.outline, /div\.comment/);
+  assert.match(focused.outline, /header#masthead/, "top of the page is kept");
+  assert.doesNotMatch(focused.outline, /Paragraph 150/);
+  assert.equal(focused.media.length, 0);
+  assert.equal(focused.overlays.length, 0);
+  assert.equal(focused.javascript.globals.length, 0);
+  assert.equal(focused.styles.stylesheets.length, 0);
+
+  const sidebar = AI.focusScan(scan, "remove the sidebar");
+  assert.match(sidebar.outline, /aside#sidebar/);
+  const popup = AI.focusScan(scan, "get rid of the cookie popup");
+  assert.equal(popup.overlays.length, 1);
+  const video = AI.focusScan(scan, "play videos at 2x speed");
+  assert.equal(video.media.length, 1);
+  assert.equal(video.javascript.globals.length, 1);
+  const ads = AI.focusScan(scan, "hide ads");
+  assert.equal(ads.iframes.length, 1);
+});
+
+test("missing-part warnings only when the count goes up on that page", () => {
+  const first = AI.noteMissingCount({}, { presetId: "p", url: "https://a.com/x", count: 2, version: "v1" });
+  assert.equal(first.notify, false, "first visit only records the count");
+  const same = AI.noteMissingCount(first.map, { presetId: "p", url: "https://a.com/x", count: 2, version: "v1" });
+  assert.equal(same.notify, false);
+  const more = AI.noteMissingCount(same.map, { presetId: "p", url: "https://a.com/x", count: 3, version: "v1" });
+  assert.equal(more.notify, true);
+  assert.equal(more.previous, 2);
+  const again = AI.noteMissingCount(more.map, { presetId: "p", url: "https://a.com/x", count: 3, version: "v1" });
+  assert.equal(again.notify, false, "no repeat warning once the new count is known");
+  const fewer = AI.noteMissingCount(again.map, { presetId: "p", url: "https://a.com/x", count: 0, version: "v1" });
+  assert.equal(fewer.notify, false);
+  const otherPage = AI.noteMissingCount(fewer.map, { presetId: "p", url: "https://a.com/y", count: 5, version: "v1" });
+  assert.equal(otherPage.notify, false, "each page has its own count");
+  const edited = AI.noteMissingCount(otherPage.map, { presetId: "p", url: "https://a.com/y", count: 9, version: "v2" });
+  assert.equal(edited.notify, false, "an edited preset starts a fresh count");
+});
+
 // Crypto round trip (Node has WebCrypto).
 const cryptoContext = vm.createContext({ crypto: globalThis.crypto, TextEncoder, TextDecoder, btoa, atob, JSON, Date, Uint8Array });
 cryptoContext.globalThis = cryptoContext;

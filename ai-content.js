@@ -465,6 +465,37 @@
     };
   };
 
+  // Outline of a few chosen elements: where they sit and what is inside them.
+  const describeElements = (selectors, { detail = "standard", includeText = true } = {}) => {
+    const limits = AI.SCAN_LIMITS[detail] || AI.SCAN_LIMITS.standard;
+    const out = [];
+    for (const selector of (Array.isArray(selectors) ? selectors : []).slice(0, 25)) {
+      const { nodes, error } = safeQueryAll(selector);
+      if (error || !nodes.length) {
+        out.push({ selector, count: 0, path: "", outline: error ? `invalid selector: ${error}` : "not on the page right now" });
+        continue;
+      }
+      const el = nodes[0];
+      const path = [];
+      for (let current = el.parentElement; current && current !== document.body && path.length < 6; current = current.parentElement) {
+        path.unshift(simpleSelector(current));
+      }
+      const lines = [];
+      const walk = (node, depth) => {
+        if (lines.length >= 40 || depth > 3) return;
+        if (SKIP_TAGS.has(node.localName) || isUiNode(node)) return;
+        lines.push(`${"  ".repeat(depth)}${describeNode(node, limits, includeText)}`);
+        if (["svg", "video", "iframe", "canvas", "select"].includes(node.localName)) return;
+        const children = [...node.children];
+        children.slice(0, 10).forEach((child) => walk(child, depth + 1));
+        if (children.length > 10) lines.push(`${"  ".repeat(depth + 1)}… ${children.length - 10} more children`);
+      };
+      walk(el, 0);
+      out.push({ selector, count: nodes.length, path: path.join(" > "), outline: lines.join("\n") });
+    }
+    return out;
+  };
+
   // ------------------------------------------------------------ executor
 
   const records = (action) => {
@@ -1004,10 +1035,34 @@
       const result = await runPreset(preset, "auto");
       const mod = state.mods.get(result.modId);
       if (mod) mod.presetUpdatedAt = preset.updatedAt;
-      applied.push({ preset, report: result.report });
+      applied.push({ preset, report: result.report, warn: false });
     }
-    if (applied.length && state.settings.showPresetToast && (initial || applied.some((item) => !item.report.ok))) {
+    if (!applied.length) return;
+    await markNewlyMissing(applied);
+    if (state.settings.showPresetToast && (initial || applied.some((item) => item.warn))) {
       showToast(applied);
+    }
+  };
+
+  // The warning only appears when more parts are missing on this page than
+  // the last time the preset ran here. The first run on a page sets the count.
+  const markNewlyMissing = async (applied) => {
+    if (!contextAlive()) return;
+    try {
+      const url = `${location.origin}${location.pathname}`;
+      const data = await chrome.storage.local.get(KEYS.missingBaseline);
+      let map = data[KEYS.missingBaseline] || {};
+      for (const item of applied) {
+        const count = item.report.errors.length ? Math.max(1, item.report.unmatched) : item.report.unmatched;
+        const result = AI.noteMissingCount(map, { presetId: item.preset.id, url, count, version: item.preset.updatedAt || "" });
+        map = result.map;
+        item.warn = result.notify;
+        item.previousMissing = result.previous;
+        item.missing = count;
+      }
+      await chrome.storage.local.set({ [KEYS.missingBaseline]: map });
+    } catch {
+      // Without storage, stay quiet rather than warn on every visit.
     }
   };
 
@@ -1039,13 +1094,15 @@
       const text = shadow.querySelector(".text");
       const action = shadow.querySelector(".action");
       const close = shadow.querySelector(".close");
-      const broken = applied.filter((item) => !item.report.ok);
+      const broken = applied.filter((item) => item.warn);
       toast.classList.toggle("warn", broken.length > 0);
       text.replaceChildren();
       const strong = document.createElement("strong");
       if (broken.length) {
         strong.textContent = `“${broken[0].preset.title}”`;
-        text.append("Simpl: ", strong, " couldn't find parts of this page.");
+        const before = broken[0].previousMissing || 0;
+        const now = broken[0].missing || 0;
+        text.append("Simpl: ", strong, ` now can't find ${now} part${now === 1 ? "" : "s"} of this page (was ${before}).`);
         action.textContent = "Fix with AI";
         action.onclick = () => {
           send({ type: "SIMPL_AI_OPEN_PANEL", focusPresetId: broken[0].preset.id }).catch(() => {});
@@ -1105,6 +1162,8 @@
         return { ok: true, url: location.href, host: location.hostname, active: activeList() };
       case "SIMPL_AI_SCAN":
         return { ok: true, scan: scanPage(message) };
+      case "SIMPL_AI_DESCRIBE":
+        return { ok: true, elements: describeElements(message.selectors, message) };
       case "SIMPL_AI_APPLY":
         return applyPlan(message.plan, { label: message.label, presetId: message.presetId || "", kind: message.kind || "preview", runJs: message.runJs !== false });
       case "SIMPL_AI_RUN_PRESET": {

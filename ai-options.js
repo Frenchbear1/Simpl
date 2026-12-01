@@ -242,6 +242,10 @@
       const flag = document.createElement("small");
       flag.textContent = meta.needsKey ? "Needs a free API key" : "No key needed";
       button.append(title, tag, flag);
+      if (meta.recommended) {
+        button.classList.add("recommended");
+        title.append(" ", Object.assign(document.createElement("span"), { className: "badge", textContent: "Recommended" }));
+      }
       if (configuredProviders().includes(id)) {
         const done = document.createElement("small");
         done.className = "already";
@@ -338,6 +342,7 @@
       tags.className = "model-tags";
       if (model.recommended) tags.append(Object.assign(document.createElement("span"), { className: "badge", textContent: "Recommended" }));
       if (model.free && state.wizard.providerId === "openrouter") tags.append(Object.assign(document.createElement("span"), { className: "badge ok", textContent: "Free" }));
+      else if (model.price > 0 && Number.isFinite(model.price)) tags.append(Object.assign(document.createElement("small"), { textContent: `$${model.price < 1 ? model.price.toFixed(2) : model.price.toFixed(1)} per 1M tokens` }));
       if (model.context) tags.append(Object.assign(document.createElement("small"), { textContent: `${Math.round(model.context / 1000)}k context` }));
       row.append(name, id, tags);
       row.addEventListener("click", () => {
@@ -352,6 +357,14 @@
       empty.textContent = state.wizard.models.length ? "No models match." : "Test the connection first to load models.";
       list.append(empty);
     }
+    let note = document.getElementById("modelNote");
+    if (!note) {
+      note = Object.assign(document.createElement("p"), { id: "modelNote", className: "model-note" });
+      list.after(note);
+    }
+    note.textContent = state.wizard.models.length
+      ? "Only models that can read a web page and write code are listed, cheapest first."
+      : "";
     $("finishWizard").disabled = !state.wizard.model;
     $("testModel").disabled = !state.wizard.model;
   };
