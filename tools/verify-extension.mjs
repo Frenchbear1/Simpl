@@ -167,6 +167,14 @@ for (const marker of [
   assert(content.includes(marker), `YouTube feature marker is missing: ${marker}`);
 }
 
+// UI refresh: shared vanish effect and theme
+assert(
+  manifest.content_scripts.some((entry) => entry.js?.join(",") === "vanish-fx.js,content.js"),
+  "vanish-fx.js must load before content.js."
+);
+assert(content.includes("SimplVanish") && content.includes("simpl_ui_prefs"), "Picker is not wired to the vanish effect and UI prefs.");
+assert(!/youtubeSection"[^>]*\bopen\b/.test(popup) && popup.includes('id="youtubeSection" hidden'), "The popup YouTube section must start hidden.");
+
 // AI website modification
 const aiContent = readFileSync(join(ROOT, "ai-content.js"), "utf8");
 const aiBackground = readFileSync(join(ROOT, "ai-background.js"), "utf8");

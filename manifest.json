@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Simpl",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "minimum_chrome_version": "121",
   "description": "Block ads, trackers and annoyances with community filter lists, hide any page element, and change any website with your own AI.",
   "permissions": [
@@ -103,6 +103,7 @@
         "https://*/*"
       ],
       "js": [
+        "vanish-fx.js",
         "content.js"
       ],
       "css": [

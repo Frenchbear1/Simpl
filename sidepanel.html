@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Simpl AI</title>
+    <script src="ui-theme.js"></script>
     <link rel="stylesheet" href="sidepanel.css">
   </head>
   <body>
@@ -30,7 +31,17 @@
       <section id="composer" class="card composer">
         <label for="requestInput" class="label">What do you want to change?</label>
         <textarea id="requestInput" rows="4" placeholder="e.g. Hide the comments and make the article text larger"></textarea>
-        <div id="examples" class="examples" aria-label="Examples"></div>
+        <div id="focusChip" class="focus-chip" hidden>
+          <span id="focusText"></span>
+          <button id="clearFocus" class="link" type="button">Clear</button>
+        </div>
+        <div class="context-row">
+          <label for="contextMode">Send to AI</label>
+          <select id="contextMode" title="How much of the page the AI sees">
+            <option value="focused">Only the relevant parts (fewer tokens)</option>
+            <option value="full">The whole page</option>
+          </select>
+        </div>
         <div class="composer-actions">
           <button id="scanButton" type="button" title="See what Simpl can read on this page">Scan page</button>
           <button id="generateButton" class="primary" type="button">Generate</button>
@@ -44,7 +55,21 @@
           <h2>Page scan</h2>
           <button id="closeScan" class="ghost small" type="button">Close</button>
         </div>
+        <p class="hint">Tap a category to see its elements. Pick some and ask the AI about just those.</p>
         <div id="scanStats" class="stats"></div>
+        <div id="scanDetail" class="scan-detail" hidden>
+          <div class="scan-detail-head">
+            <strong id="scanDetailTitle"></strong>
+            <label class="check small-check"><input id="scanSelectAll" type="checkbox"> Select all</label>
+          </div>
+          <ul id="scanItems" class="scan-items"></ul>
+          <pre id="scanOutline" class="code" hidden></pre>
+        </div>
+        <div id="scanActions" class="scan-actions" hidden>
+          <span id="scanSelectedCount"></span>
+          <button id="scanAsk" type="button">Ask AI about these</button>
+          <button id="scanRemove" class="primary" type="button">Remove with AI</button>
+        </div>
         <details>
           <summary>Show everything the AI receives</summary>
           <pre id="scanRaw" class="code"></pre>
@@ -75,7 +100,7 @@
           <summary>JavaScript</summary>
           <pre id="resultJs" class="code"></pre>
         </details>
-        <p id="resultMeta" class="meta"></p>
+        <p class="meta-row"><span id="resultMeta" class="meta"></span><button id="retryFull" class="link" type="button" hidden>Try again with the whole page</button></p>
 
         <div id="previewRow" class="row">
           <button id="previewButton" class="primary wide" type="button">Preview on page</button>

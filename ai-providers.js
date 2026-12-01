@@ -48,7 +48,9 @@
       id: "openrouter",
       name: "OpenRouter",
       short: "OpenRouter",
-      tagline: "One key for hundreds of models, including free ones.",
+      tagline: "One key for hundreds of models. Recommended: the free Particle-1 model.",
+      recommended: true,
+      recommendedModel: "particle-ai/particle-1:free",
       needsKey: true,
       keyUrl: "https://openrouter.ai/settings/keys",
       keyPattern: /^sk-or-[0-9A-Za-z-]{20,}$/,
@@ -57,7 +59,7 @@
         "Open OpenRouter's key page (the button below) and sign in.",
         "Click “Create Key”. You can set a credit limit to stay in control of spending.",
         "Copy the key (it starts with “sk-or-”).",
-        "Come back here and paste it. Models marked Free cost nothing to use."
+        "Come back here and paste it. Particle-1 (free) is picked for you, and anything marked Free costs nothing to use."
       ],
       privacy: "Requests go to OpenRouter, which forwards them to the model's provider."
     },
@@ -79,7 +81,7 @@
     }
   });
 
-  const PROVIDER_ORDER = ["gemini", "groq", "openrouter", "ollama"];
+  const PROVIDER_ORDER = ["openrouter", "gemini", "groq", "ollama"];
 
   class ProviderError extends Error {
     constructor(message, { status = 0, kind = "error" } = {}) {
@@ -158,37 +160,67 @@
 
   // ------------------------------------------------------------- models
 
+  // Models that cannot read a web page scan and answer with code/JSON: speech,
+  // images, embeddings, moderation, search, and anything with a tiny context.
+  const UNSUITABLE = /embed|whisper|tts|speech|transcri|audio|music|lyria|imagen|image|dall-e|veo|video-gen|guard|moderation|safety|rerank|aqa|learnlm|robotics|computer-use|live|orpheus|playai|prompt-guard|compound|ocr|search|deep-research/;
+  const MIN_CONTEXT = 16000;
+
+  const modelSize = (id) => {
+    const match = id.match(/(?:^|[^a-z0-9.])(\d+(?:\.\d+)?)b(?![a-z])/);
+    return match ? Number(match[1]) : 0;
+  };
+
+  // True when a model can handle Simpl's job: read a page outline and write CSS/JS as JSON.
+  const isSuitableModel = (providerId, model) => {
+    const id = String(model.id || "").toLowerCase();
+    if (!id) return false;
+    if (UNSUITABLE.test(id)) return false;
+    if (model.context && model.context < MIN_CONTEXT) return false;
+    if (model.textOut === false) return false;
+    const size = modelSize(id);
+    if (size && size < (providerId === "ollama" ? 3 : 7)) return false;
+    if (providerId === "gemini" && /gemma|nano|-tuning/.test(id)) return false;
+    return true;
+  };
+
+  // Cheapest first: free models, then by price per million tokens. Within the
+  // same price, models that are good at code and long pages come first.
   const rankModels = (providerId, models) => {
-    const score = (model) => {
+    const meta = PROVIDERS[providerId] || {};
+    const quality = (model) => {
       const id = model.id.toLowerCase();
       let value = 0;
       if (providerId === "gemini") {
         const version = Number((id.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0);
         value += version * 10;
-        if (id.includes("flash")) value += 6;
-        if (id.includes("pro")) value += 4;
-        if (id.includes("lite")) value -= 3;
-        if (/preview|exp|tts|image|live|embedding|aqa|learnlm|gemma|robotics|computer/.test(id)) value -= 25;
+        // Flash has a free tier and is cheap; Pro costs more for the same job.
+        if (id.includes("flash")) value += 8;
+        if (id.includes("lite")) value -= 2;
+        if (id.includes("pro")) value -= 4;
+        if (/preview|exp/.test(id)) value -= 25;
       } else if (providerId === "groq") {
         if (id.includes("gpt-oss-120b")) value += 30;
         if (id.includes("llama-3.3-70b")) value += 26;
         if (id.includes("kimi") || id.includes("qwen")) value += 22;
         if (id.includes("70b") || id.includes("120b")) value += 8;
-        if (/whisper|tts|guard|playai|orpheus|prompt-guard|compound/.test(id)) value -= 50;
       } else if (providerId === "openrouter") {
-        if (model.free) value += 10;
-        if (/gemini|claude|gpt|deepseek|qwen|llama/.test(id)) value += 6;
+        if (/coder|code|devstral|codestral/.test(id)) value += 8;
+        if (/gemini|claude|gpt|deepseek|qwen|llama|kimi|glm|mistral|grok|particle/.test(id)) value += 6;
         if ((model.context || 0) >= 64000) value += 4;
-        if (/vision|image|audio|embedding/.test(id)) value -= 10;
       } else if (providerId === "ollama") {
-        if (/coder|qwen|llama3|mistral|gemma|deepseek|phi/.test(id)) value += 5;
-        if (/embed/.test(id)) value -= 30;
+        if (/coder/.test(id)) value += 8;
+        if (/qwen|llama3|mistral|gemma|deepseek|phi/.test(id)) value += 5;
       }
       return value;
     };
+    const cost = (model) => (model.free ? 0 : Number.isFinite(model.price) ? model.price : 1e9);
     const ranked = models
-      .map((model) => ({ ...model, score: score(model) }))
-      .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+      .filter((model) => isSuitableModel(providerId, model))
+      .map((model) => ({ ...model, score: quality(model), preferred: Boolean(meta.recommendedModel && model.id === meta.recommendedModel) }))
+      .sort((a, b) => (b.preferred - a.preferred)
+        || (providerId === "openrouter" ? cost(a) - cost(b) : 0)
+        || b.score - a.score
+        || a.id.localeCompare(b.id));
     if (ranked.length) {
       ranked[0].recommended = true;
     }
@@ -239,7 +271,10 @@
           id: m.id,
           label: m.name || m.id,
           context: m.context_length || 0,
-          free: m.id.endsWith(":free") || (Number(m.pricing?.prompt) === 0 && Number(m.pricing?.completion) === 0)
+          free: m.id.endsWith(":free") || (Number(m.pricing?.prompt) === 0 && Number(m.pricing?.completion) === 0),
+          // US dollars per million tokens, prompt plus completion.
+          price: (Number(m.pricing?.prompt) || 0) * 1e6 + (Number(m.pricing?.completion) || 0) * 1e6,
+          textOut: !m.architecture?.output_modalities || m.architecture.output_modalities.includes("text")
         }));
     } else if (providerId === "ollama") {
       const response = await withTimeout(`${ollamaBase(config)}/api/tags`, {}, 8000, signal);
@@ -402,6 +437,8 @@
     PROVIDERS,
     PROVIDER_ORDER,
     ProviderError,
+    isSuitableModel,
+    rankModels,
     listModels,
     complete,
     testModel

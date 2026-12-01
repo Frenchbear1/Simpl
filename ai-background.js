@@ -43,7 +43,8 @@
       throw new Error("Set up an AI provider first (Simpl settings → AI).");
     }
     const config = { ...(providers[providerId] || {}) };
-    config.model = config.model || settings.models?.[providerId] || "";
+    // The synced choice wins so changing the model on one computer updates the others.
+    config.model = settings.models?.[providerId] || config.model || "";
     if (meta.needsKey && !config.apiKey) {
       throw new Error(`Add your ${meta.short} API key on this computer (Simpl settings → AI).`);
     }
@@ -367,12 +368,22 @@ Rules:
       ].filter(Boolean).join("\n")),
       section("Simpl changes already active on this page", listBlock(scan.activeModifications))
     ].join("\n");
-    const room = Math.max(2000, budget - head.length);
+    const selected = Array.isArray(scan.selected) && scan.selected.length
+      ? section("Elements the user selected (work on these)", scan.selected.map((item) => [
+        `### ${item.selector} (${item.count} on the page)`,
+        item.path ? `Inside: ${item.path}` : "",
+        item.outline
+      ].filter(Boolean).join("\n")).join("\n\n"))
+      : "";
+    const focusNote = scan.focus
+      ? "Only the parts of the page that relate to the request are included below; ⋯ marks skipped lines. Selectors you see are real.\n"
+      : "";
+    const room = Math.max(2000, budget - head.length - selected.length);
     let outline = scan.outline || "";
     if (outline.length > room) {
       outline = `${outline.slice(0, room)}\n… (outline cut to fit)`;
     }
-    return `${head}\n## DOM outline (tag#id.classes[attrs] "text"; {fixed}/{sticky}/{hidden})\n${outline}`;
+    return `${head}\n${selected}\n${focusNote}## DOM outline (tag#id.classes[attrs] "text"; {fixed}/{sticky}/{hidden})\n${outline}`;
   };
 
   const planToText = (plan) => JSON.stringify({
@@ -415,8 +426,21 @@ Rules:
     if (!tabId) throw new Error("No tab to modify.");
     const { providerId, config, settings } = await getActiveConfig();
     const tab = await chrome.tabs.get(tabId);
-    const scan = await scanTab(tabId, settings);
+    let scan = await scanTab(tabId, settings);
     const limits = AI.SCAN_LIMITS[settings.scanDetail] || AI.SCAN_LIMITS.standard;
+    const contextMode = message.contextMode === "full" || message.contextMode === "focused"
+      ? message.contextMode
+      : settings.contextMode === "full" ? "full" : "focused";
+    const focusSelectors = Array.isArray(message.focusSelectors) ? message.focusSelectors.filter((x) => typeof x === "string" && x.trim()).slice(0, 25) : [];
+    if (focusSelectors.length) {
+      const described = await tabMessage(tabId, {
+        type: "SIMPL_AI_DESCRIBE",
+        selectors: focusSelectors,
+        detail: settings.scanDetail || "standard",
+        includeText: settings.includeTextSnippets !== false
+      }).catch(() => null);
+      scan.selected = described?.elements || focusSelectors.map((selector) => ({ selector, count: 0, path: "", outline: "" }));
+    }
     const sitePresets = AI.presetsForUrl(await getPresets(), tab.url || "");
     let diagnosis = null;
     let preset = message.preset || null;
@@ -427,6 +451,17 @@ Rules:
       preset = { ...preset, lastError: status?.errors?.join("; ") || "" };
       diagnosis = (await tabMessage(tabId, { type: "SIMPL_AI_DIAGNOSE", plan: preset })).diagnosis
         .map((d) => `${d.type} ${d.selector} → ${d.matched === null ? "n/a" : d.matched}${d.target !== undefined ? ` (target matches ${d.target})` : ""}${d.error ? ` ${d.error}` : ""}`);
+    }
+    if (contextMode === "focused") {
+      const focusText = [
+        message.request,
+        message.feedback,
+        preset?.request,
+        preset?.title,
+        ...(preset?.actions || []).map((action) => `${action.selector || ""} ${action.target || ""}`),
+        ...focusSelectors
+      ].filter(Boolean).join(" ");
+      scan = AI.focusScan(scan, focusText, { maxOutlineChars: Math.round(limits.chars * 0.35) });
     }
     const user = buildUserPrompt({
       request: message.request,
@@ -464,7 +499,9 @@ Rules:
       model: model || config.model,
       ms: Date.now() - started,
       usage,
-      promptChars: user.length,
+      promptChars: user.length + SYSTEM_PROMPT.length,
+      contextMode,
+      focusCount: focusSelectors.length,
       scanSummary: {
         nodes: (scan.outline || "").split("\n").length,
         media: scan.media?.length || 0,
@@ -479,7 +516,7 @@ Rules:
   const recordHistory = async (entry) => {
     const data = await local.get(KEYS.history);
     const list = Array.isArray(data[KEYS.history]) ? data[KEYS.history] : [];
-    list.unshift({ ...entry, at: AI.nowIso(), url: String(entry.url || "").slice(0, 200) });
+    list.unshift({ ...entry, at: AI.nowIso(), url: AI.stripQuery(entry.url) });
     await local.set({ [KEYS.history]: list.slice(0, 50) });
   };
 
@@ -746,7 +783,14 @@ Rules:
         if (remote?.settings && Date.parse(remote.settings.updatedAt || 0) > Date.parse(settings.updatedAt || 0)) {
           const incoming = { ...remote.settings };
           delete incoming.googleClientId;
-          await sync.set({ [KEYS.settings]: { ...settings, ...incoming } });
+          applyingRemote = true;
+          try {
+            await sync.set({ [KEYS.settings]: { ...settings, ...incoming } });
+          } finally {
+            setTimeout(() => {
+              applyingRemote = false;
+            }, 50);
+          }
         }
         if (remote?.encryptedKeys) {
           const mine = (await sync.get(KEYS.encryptedKeys))[KEYS.encryptedKeys];
@@ -823,6 +867,12 @@ Rules:
     }, 3000);
   };
 
+  let driveTimer = 0;
+  const scheduleDriveSync = () => {
+    clearTimeout(driveTimer);
+    driveTimer = setTimeout(() => driveSync().catch(() => {}), 3000);
+  };
+
   let keyTimer = 0;
   const scheduleKeyPush = () => {
     clearTimeout(keyTimer);
@@ -837,6 +887,9 @@ Rules:
     }
     if (area === "local" && changes[KEYS.providers] && !applyingRemote) {
       scheduleKeyPush();
+    }
+    if (area === "sync" && changes[KEYS.settings] && !applyingRemote) {
+      scheduleDriveSync();
     }
     if (area === "sync" && changes[KEYS.presetChunkMeta]) {
       pullPresetsFromChromeSync().catch(() => {});

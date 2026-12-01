@@ -85,10 +85,11 @@
   const route = () => {
     const raw = decodeURIComponent(location.hash.slice(1));
     const [name, arg] = raw.split("=");
-    const tab = ["hidden", "ai", "presets", "sync"].includes(name) ? name : "hidden";
+    const tab = panels.some((panel) => panel.dataset.panel === name) ? name : "overview";
     for (const link of tabs) link.classList.toggle("active", link.dataset.tab === tab);
     for (const panel of panels) panel.hidden = panel.dataset.panel !== tab;
-    $("hiddenTopActions").hidden = tab !== "hidden";
+    window.scrollTo({ top: 0 });
+    document.dispatchEvent(new CustomEvent("simpl-options-route", { detail: { tab } }));
     if (tab === "presets" && arg !== undefined) {
       $("presetSearch").value = arg;
       renderPresets();
@@ -131,7 +132,7 @@
       }
       const sub = document.createElement("p");
       sub.className = "hint";
-      const model = config.model || state.settings.models?.[id] || "no model chosen";
+      const model = state.settings.models?.[id] || config.model || "no model chosen";
       sub.textContent = `Model: ${model}${config.apiKey ? ` · key …${config.apiKey.slice(-4)}` : ""}${config.testedAt ? ` · tested ${formatDate(config.testedAt)}` : ""}`;
       const row = document.createElement("div");
       row.className = "row";
@@ -242,6 +243,10 @@
       const flag = document.createElement("small");
       flag.textContent = meta.needsKey ? "Needs a free API key" : "No key needed";
       button.append(title, tag, flag);
+      if (meta.recommended) {
+        button.classList.add("recommended");
+        title.append(" ", Object.assign(document.createElement("span"), { className: "badge", textContent: "Recommended" }));
+      }
       if (configuredProviders().includes(id)) {
         const done = document.createElement("small");
         done.className = "already";
@@ -338,6 +343,7 @@
       tags.className = "model-tags";
       if (model.recommended) tags.append(Object.assign(document.createElement("span"), { className: "badge", textContent: "Recommended" }));
       if (model.free && state.wizard.providerId === "openrouter") tags.append(Object.assign(document.createElement("span"), { className: "badge ok", textContent: "Free" }));
+      else if (model.price > 0 && Number.isFinite(model.price)) tags.append(Object.assign(document.createElement("small"), { textContent: `$${model.price < 1 ? model.price.toFixed(2) : model.price.toFixed(1)} per 1M tokens` }));
       if (model.context) tags.append(Object.assign(document.createElement("small"), { textContent: `${Math.round(model.context / 1000)}k context` }));
       row.append(name, id, tags);
       row.addEventListener("click", () => {
@@ -352,6 +358,14 @@
       empty.textContent = state.wizard.models.length ? "No models match." : "Test the connection first to load models.";
       list.append(empty);
     }
+    let note = document.getElementById("modelNote");
+    if (!note) {
+      note = Object.assign(document.createElement("p"), { id: "modelNote", className: "model-note" });
+      list.after(note);
+    }
+    note.textContent = state.wizard.models.length
+      ? "Only models that can read a web page and write code are listed, cheapest first."
+      : "";
     $("finishWizard").disabled = !state.wizard.model;
     $("testModel").disabled = !state.wizard.model;
   };
@@ -396,7 +410,7 @@
     if (providerId) {
       const meta = P.PROVIDERS[providerId];
       const config = state.providers[providerId] || {};
-      state.wizard = { step, providerId, key: config.apiKey || "", baseUrl: config.baseUrl || meta.defaultBaseUrl || "", models: [], model: config.model || "" };
+      state.wizard = { step, providerId, key: config.apiKey || "", baseUrl: config.baseUrl || meta.defaultBaseUrl || "", models: [], model: state.settings.models?.[providerId] || config.model || "" };
       if (step === 4) {
         setStep(4);
         showLine($("modelResult"), "Loading models…", "info");
@@ -576,6 +590,7 @@
     fragment.querySelector(".p-title").textContent = preset.title;
     fragment.querySelector(".p-category").textContent = preset.category;
     fragment.querySelector(".p-js").hidden = !preset.js;
+    fragment.querySelector(".p-review").hidden = !preset.needsReview;
     fragment.querySelector(".p-broken").hidden = !broken;
     fragment.querySelector(".p-description").textContent = preset.description || preset.request || "";
     const parts = [
@@ -635,7 +650,8 @@
       const imported = AI.parsePresetImport(data, state.presets);
       for (const preset of imported) state.presets[preset.id] = preset;
       await savePresets();
-      showLine($("presetMessage"), `Imported ${imported.length} preset${imported.length === 1 ? "" : "s"}.`, "ok");
+      const withJs = imported.filter((preset) => preset.js).length;
+      showLine($("presetMessage"), `Imported ${imported.length} preset${imported.length === 1 ? "" : "s"}.${withJs ? ` ${withJs} contain${withJs === 1 ? "s" : ""} JavaScript and won't run until you open Edit and review the code.` : ""}`, withJs ? "info" : "ok");
     } catch (error) {
       showLine($("presetMessage"), error.message || "That file could not be imported.", "bad");
     } finally {
@@ -667,6 +683,7 @@
     $("editUndoJs").value = preset.undoJs || "";
     $("editError").hidden = true;
     $("restoreVersion").hidden = !preset.history?.length;
+    $("dialogSave").textContent = preset.needsReview ? "I've reviewed the JavaScript, save" : "Save changes";
     $("restoreVersion").title = preset.history?.[0] ? `${preset.history[0].reason}, ${formatDate(preset.history[0].savedAt)}` : "";
     dialog.showModal();
   };
@@ -721,6 +738,7 @@
       js: plan.js,
       undoJs: plan.undoJs,
       history,
+      needsReview: false, // the user has now seen and saved the code
       updatedAt: AI.nowIso()
     });
     await savePresets();
@@ -776,6 +794,10 @@
     const repair = state.repair;
     if (!repair?.plan) return;
     try {
+      if (repair.wasActive === undefined) {
+        const listed = await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_LIST_ACTIVE" }).catch(() => null);
+        repair.wasActive = Boolean(listed?.active?.some((mod) => mod.presetId === repair.id));
+      }
       await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_UNDO_PRESET", presetId: repair.id });
       if (repair.modId) await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_UNDO", modId: repair.modId });
       const result = await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_APPLY", plan: repair.plan, label: "Repair test", kind: "preview" });
@@ -817,7 +839,9 @@
     const repair = state.repair;
     if (repair?.modId && repair.tabId) {
       await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_UNDO", modId: repair.modId }).catch(() => {});
-      await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_RUN_PRESET", presetId: repair.id }).catch(() => {});
+      if (repair.wasActive) {
+        await chrome.tabs.sendMessage(repair.tabId, { type: "SIMPL_AI_RUN_PRESET", presetId: repair.id }).catch(() => {});
+      }
     }
     repairDialog.close();
   });

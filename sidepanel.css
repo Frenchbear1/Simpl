@@ -9,6 +9,47 @@
   --line: #e2e8f0;
   --panel: #fff;
   --bg: #f8fafc;
+  --line-strong: #cbd5e1;
+  --hover: #f1f5f9;
+  --ink-2: #334155;
+  --accent-line: #bae6fd;
+  --accent-ink: #0369a1;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --accent: #4fb3de;
+    --accent-strong: #79c6e8;
+    --accent-soft: #14303d;
+    --accent-line: #23536a;
+    --accent-ink: #8fd0ec;
+    --ink: #e8edf3;
+    --ink-2: #c3ccd7;
+    --muted: #8d99a9;
+    --line: #252f3d;
+    --line-strong: #344152;
+    --panel: #151b24;
+    --bg: #0e131a;
+    --hover: #212a37;
+}
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --accent: #4fb3de;
+  --accent-strong: #79c6e8;
+  --accent-soft: #14303d;
+  --accent-line: #23536a;
+  --accent-ink: #8fd0ec;
+  --ink: #e8edf3;
+  --ink-2: #c3ccd7;
+  --muted: #8d99a9;
+  --line: #252f3d;
+  --line-strong: #344152;
+  --panel: #151b24;
+  --bg: #0e131a;
+  --hover: #212a37;
 }
 
 * {
@@ -95,12 +136,12 @@ main {
 }
 
 .card.setup {
-  border-color: #bae6fd;
-  background: #f0f9ff;
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
 }
 
 .card.setup p {
-  color: #334155;
+  color: var(--ink-2);
 }
 
 .card-head {
@@ -118,11 +159,11 @@ textarea,
 input[type="text"],
 select {
   width: 100%;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   padding: 8px 10px;
   color: var(--ink);
-  background: #fff;
+  background: var(--panel);
   font: inherit;
 }
 
@@ -145,15 +186,15 @@ button {
   border-radius: 8px;
   padding: 0 12px;
   color: var(--ink);
-  background: #fff;
+  background: var(--panel);
   font: 600 12.5px/1 Inter, ui-sans-serif, system-ui, sans-serif;
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease;
 }
 
 button:hover {
-  border-color: #cbd5e1;
-  background: #f1f5f9;
+  border-color: var(--line-strong);
+  background: var(--hover);
 }
 
 button:focus-visible {
@@ -180,7 +221,7 @@ button.primary:hover {
 button.ghost {
   border-color: transparent;
   background: transparent;
-  color: #0369a1;
+  color: var(--accent-ink);
 }
 
 button.ghost:hover {
@@ -202,7 +243,7 @@ button.link {
   border: 0;
   padding: 0;
   background: transparent;
-  color: #0369a1;
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -243,7 +284,7 @@ button.link:hover {
   min-height: 24px;
   border-radius: 999px;
   padding: 0 9px;
-  color: #334155;
+  color: var(--ink-2);
   background: var(--bg);
   font-weight: 500;
   font-size: 11.5px;
@@ -264,7 +305,7 @@ button.link:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #0369a1;
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -301,7 +342,7 @@ button.link:hover {
   flex: 0 0 auto;
   border-radius: 999px;
   padding: 3px 8px;
-  color: #075985;
+  color: var(--accent-ink);
   background: var(--accent-soft);
   font-size: 11px;
   font-weight: 650;
@@ -309,7 +350,7 @@ button.link:hover {
 }
 
 .summary {
-  color: #334155;
+  color: var(--ink-2);
 }
 
 .note {
@@ -320,9 +361,9 @@ button.link:hover {
 }
 
 .note.info {
-  border: 1px solid #bae6fd;
-  background: #f0f9ff;
-  color: #075985;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 
 .note.warn {
@@ -363,14 +404,14 @@ button.link:hover {
 }
 
 .actions-list li:hover {
-  border-color: #bae6fd;
-  background: #f0f9ff;
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
 }
 
 .actions-list .verb {
   flex: 0 0 auto;
   min-width: 52px;
-  color: #0369a1;
+  color: var(--accent-ink);
   font-weight: 700;
   font-size: 11.5px;
 }
@@ -395,7 +436,7 @@ button.link:hover {
 }
 
 details summary {
-  color: #334155;
+  color: var(--ink-2);
   font-weight: 600;
   cursor: pointer;
 }
@@ -407,7 +448,7 @@ details summary {
   border-radius: 8px;
   padding: 8px 10px;
   color: #e2e8f0;
-  background: #0f172a;
+  background: #0a0e14;
   font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap;
   word-break: break-word;
@@ -461,7 +502,7 @@ details summary {
 .save-form label {
   display: grid;
   gap: 4px;
-  color: #334155;
+  color: var(--ink-2);
   font-size: 12px;
   font-weight: 600;
 }
@@ -553,7 +594,7 @@ details summary {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #cbd5e1;
+  background: var(--line-strong);
 }
 
 .status-dot.ok {
@@ -575,7 +616,7 @@ details summary {
   height: 20px;
   margin: 0;
   border-radius: 999px;
-  background: #cbd5e1;
+  background: var(--line-strong);
   cursor: pointer;
   transition: background 140ms ease;
 }
@@ -612,4 +653,192 @@ details summary {
   gap: 8px;
   padding: 4px 12px 16px;
   color: var(--muted);
+}
+
+button:active:not(:disabled) {
+  transform: scale(.97);
+}
+
+button {
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .error,
+  :root:not([data-theme="light"]) .note.warn,
+  :root:not([data-theme="light"]) .note.js {
+    border-color: #4a3a14;
+    color: #fbbf24;
+    background: #2b2210;
+  }
+}
+
+:root[data-theme="dark"] .error,
+:root[data-theme="dark"] .note.warn,
+:root[data-theme="dark"] .note.js {
+  border-color: #4a3a14;
+  color: #fbbf24;
+  background: #2b2210;
+}
+
+/* ---------- focused context and clickable scan ---------- */
+
+.context-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.context-row label {
+  flex: 0 0 auto;
+}
+
+.context-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+
+.focus-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent-soft);
+  font-size: 12px;
+}
+
+.focus-chip[hidden],
+.scan-detail[hidden],
+.scan-actions[hidden],
+.meta-row button[hidden] {
+  display: none;
+}
+
+.meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0;
+}
+
+.hint {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+button.stat {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  height: auto;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.stat:hover,
+button.stat.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.scan-detail {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.scan-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.small-check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.scan-items {
+  display: grid;
+  gap: 4px;
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.scan-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.scan-item:hover {
+  border-color: var(--accent);
+}
+
+.scan-item.picked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.scan-item input {
+  margin-top: 2px;
+}
+
+.scan-item .scan-label {
+  display: block;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scan-item code {
+  display: block;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scan-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 0 2px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.scan-actions span {
+  flex: 1;
+  color: var(--muted);
+  font-size: 11.5px;
 }

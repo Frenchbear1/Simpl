@@ -14,7 +14,20 @@
     blockedText: $("blockedText"),
     composer: $("composer"),
     requestInput: $("requestInput"),
-    examples: $("examples"),
+    focusChip: $("focusChip"),
+    focusText: $("focusText"),
+    clearFocus: $("clearFocus"),
+    contextMode: $("contextMode"),
+    scanDetail: $("scanDetail"),
+    scanDetailTitle: $("scanDetailTitle"),
+    scanSelectAll: $("scanSelectAll"),
+    scanItems: $("scanItems"),
+    scanOutline: $("scanOutline"),
+    scanActions: $("scanActions"),
+    scanSelectedCount: $("scanSelectedCount"),
+    scanAsk: $("scanAsk"),
+    scanRemove: $("scanRemove"),
+    retryFull: $("retryFull"),
     scanButton: $("scanButton"),
     generateButton: $("generateButton"),
     busy: $("busy"),
@@ -77,15 +90,6 @@
     openSetup: $("openSetup")
   };
 
-  const EXAMPLES = [
-    "Hide the sidebar and widen the main content",
-    "Make the text larger and easier to read",
-    "Add a dark mode",
-    "Remove pop-ups and cookie banners",
-    "Play videos at 1.5× speed",
-    "Hide comments"
-  ];
-
   const state = {
     tabId: 0,
     url: "",
@@ -99,7 +103,12 @@
     status: {},
     active: [],
     focusPresetId: "",
-    busy: false
+    busy: false,
+    contextMode: "focused",
+    focus: [], // [{ selector, label }] elements picked in the scan view
+    scan: null,
+    scanCategory: "",
+    picked: new Map() // selector -> label
   };
 
   const send = async (type, payload = {}) => {
@@ -146,7 +155,9 @@
     const providers = localData[KEYS.providers] || {};
     const meta = PROVIDERS[settings.activeProvider];
     const config = providers[settings.activeProvider] || {};
-    const model = config.model || settings.models?.[settings.activeProvider];
+    const model = settings.models?.[settings.activeProvider] || config.model;
+    state.contextMode = settings.contextMode === "full" ? "full" : "focused";
+    els.contextMode.value = state.contextMode;
     state.providerReady = Boolean(meta && model && (!meta.needsKey || config.apiKey));
     state.providerLabel = meta ? `${meta.short} · ${model || "no model"}` : "";
     els.providerChip.textContent = state.providerReady ? state.providerLabel : meta ? `Finish ${meta.short} setup` : "Set up AI";
@@ -187,6 +198,9 @@
     els.blockedText.textContent = "Open a normal website to change it. Browser pages and the Chrome Web Store can't be modified.";
     if (previousHost && previousHost !== state.host) {
       clearResult();
+      setFocus([]);
+      state.scan = null;
+      els.scanCard.hidden = true;
     }
     updateComposerState();
     await Promise.all([refreshPresets(), refreshActive()]);
@@ -275,7 +289,7 @@
       const bits = [preset.category];
       if (!preset.enabled) bits.push("disabled");
       if (broken) bits.push(status.errors?.[0] ? "error last run" : `${status.unmatched} part${status.unmatched === 1 ? "" : "s"} missing`);
-      if (preset.js) bits.push("JavaScript");
+      if (preset.js) bits.push(preset.needsReview ? "JavaScript, review before use" : "JavaScript");
       fragment.querySelector(".item-sub").textContent = bits.join(" · ");
       li.title = preset.description || preset.request || "";
       const auto = fragment.querySelector(".preset-auto");
@@ -401,8 +415,10 @@
     const bits = [];
     if (meta?.provider) bits.push(`${PROVIDERS[meta.provider]?.short || meta.provider} · ${meta.model}`);
     if (meta?.ms) bits.push(`${(meta.ms / 1000).toFixed(1)}s`);
-    if (meta?.scanSummary?.frameworks?.length) bits.push(meta.scanSummary.frameworks.slice(0, 3).join(", "));
+    if (meta?.promptChars) bits.push(`about ${Math.round(meta.promptChars / 4).toLocaleString()} tokens sent`);
+    if (meta?.contextMode) bits.push(meta.focusCount ? `${meta.focusCount} selected element${meta.focusCount === 1 ? "" : "s"}` : meta.contextMode === "full" ? "whole page" : "relevant parts only");
     els.resultMeta.textContent = bits.join(" · ");
+    els.retryFull.hidden = !(meta?.contextMode === "focused" || meta?.focusCount);
     renderResultState();
   };
 
@@ -441,7 +457,13 @@
     setBusy("Scanning the page…");
     const steps = setTimeout(() => setBusy(`Asking ${state.providerLabel.split(" · ")[0] || "the AI"}… this can take a few seconds`), 900);
     try {
-      const response = await send("SIMPL_AI_GENERATE", { tabId: state.tabId, ...payload });
+      const request = {
+        tabId: state.tabId,
+        contextMode: state.contextMode,
+        focusSelectors: state.focus.map((item) => item.selector),
+        ...payload
+      };
+      const response = await send("SIMPL_AI_GENERATE", request);
       if (!response.ok) throw new Error(response.error || "The AI request failed.");
       if (state.applied && payload.mode !== "repair") {
         await toTab("SIMPL_AI_UNDO", { modId: state.applied.modId }).catch(() => {});
@@ -452,7 +474,8 @@
         meta: response,
         mode: payload.mode || "create",
         request: payload.request || state.result?.request || "",
-        presetId: payload.presetId || ""
+        presetId: payload.presetId || "",
+        payload: request
       };
       els.saveForm.hidden = true;
       els.refineInput.value = "";
@@ -483,6 +506,8 @@
     const text = String(feedback || "").trim();
     if (!text) return;
     runGenerate({
+      contextMode: state.result.payload?.contextMode,
+      focusSelectors: state.result.payload?.focusSelectors || [],
       request: state.result.request,
       mode: "create",
       previousPlan: state.result.plan,
@@ -494,7 +519,7 @@
   const repairPreset = async (preset) => {
     state.focusPresetId = preset.id;
     els.requestInput.value = "";
-    await runGenerate({ mode: "repair", presetId: preset.id, request: preset.request || preset.title });
+    await runGenerate({ mode: "repair", presetId: preset.id, request: preset.request || preset.title, focusSelectors: [] });
   };
 
   const preview = async () => {
@@ -504,6 +529,9 @@
     setBusy(result.plan.js ? "Running on the page…" : "Applying…");
     try {
       if (result.mode === "repair") {
+        if (result.wasActive === undefined) {
+          result.wasActive = state.active.some((mod) => mod.presetId === result.presetId);
+        }
         await toTab("SIMPL_AI_UNDO_PRESET", { presetId: result.presetId }).catch(() => {});
       }
       const response = await toTab("SIMPL_AI_APPLY", {
@@ -626,40 +654,151 @@
 
   // ------------------------------------------------------------ scan view
 
+  // Splits a scan entry such as `button.close "Close"` into selector and label.
+  const splitEntry = (entry) => {
+    const text = String(entry || "");
+    const quoted = text.match(/^(.*?)\s+"(.*)"$/);
+    if (quoted) return { selector: quoted[1].trim(), label: quoted[2] };
+    const arrow = text.split(" → ");
+    if (arrow.length === 2) return { selector: arrow[1].replace(/\s+\(hidden\)$/, "").trim(), label: arrow[0] };
+    // Inputs ("sel type=search …"), forms ("sel (3 fields)") and frames ("sel host=x 300x250").
+    const marker = text.match(/^(.*?)\s+(type=.*|host=.*|\(\d+ fields\))$/);
+    if (marker) return { selector: marker[1].trim(), label: marker[2].replace(/^\((.*)\)$/, "form · $1") };
+    return { selector: text.trim(), label: "" };
+  };
+
+  const splitField = (entry) => {
+    const text = String(entry || "");
+    const at = text.indexOf(" type=");
+    return at > 0 ? { selector: text.slice(0, at), label: text.slice(at + 1) } : splitEntry(text);
+  };
+
+  const scanCategories = (scan) => {
+    const js = scan.javascript || {};
+    const headingEntry = (entry) => {
+      const match = String(entry).match(/^(h\d) "(.*)" → (.*)$/);
+      return match ? { selector: match[3], label: `${match[1]} · ${match[2]}` } : splitEntry(entry);
+    };
+    return [
+      { id: "outline", label: "page elements", count: (scan.outline || "").split("\n").filter(Boolean).length, outline: scan.outline || "" },
+      { id: "overlays", label: "pop-ups & sticky bars", items: (scan.overlays || []).map((o) => ({ selector: o.selector, label: o.text || `${o.position} · ${o.box}` })) },
+      { id: "media", label: "videos / audio", items: (scan.media || []).map((m) => ({ selector: m.selector, label: `${m.tag} · ${m.size}${m.duration ? ` · ${m.duration}s` : ""}` })) },
+      { id: "buttons", label: "buttons", items: (scan.interactive?.buttons || []).map(splitEntry) },
+      { id: "inputs", label: "inputs & forms", items: [...(scan.interactive?.inputs || []), ...(scan.interactive?.forms || [])].map(splitField) },
+      { id: "sections", label: "page sections", items: (scan.landmarks || []).map(splitEntry) },
+      { id: "headings", label: "headings", items: (scan.headings || []).map(headingEntry) },
+      { id: "iframes", label: "embedded frames", items: (scan.iframes || []).map(splitEntry) },
+      { id: "globals", label: "exposed functions", items: (js.globals || []).map((g) => ({ selector: "", label: g })), viewOnly: true }
+    ].map((category) => ({ ...category, count: category.count ?? category.items.length }));
+  };
+
+  const renderScanStats = () => {
+    const scan = state.scan;
+    if (!scan) return;
+    els.scanStats.replaceChildren(...scanCategories(scan).map((category) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `stat${state.scanCategory === category.id ? " on" : ""}`;
+      button.disabled = !category.count;
+      const strong = document.createElement("strong");
+      strong.textContent = category.count;
+      const small = document.createElement("small");
+      small.textContent = category.label;
+      button.append(strong, small);
+      button.addEventListener("click", () => {
+        state.scanCategory = state.scanCategory === category.id ? "" : category.id;
+        renderScanStats();
+        renderScanDetail();
+      });
+      return button;
+    }));
+    const frameworks = scan.javascript?.frameworks || [];
+    if (frameworks.length) {
+      const p = document.createElement("p");
+      p.className = "meta";
+      p.style.gridColumn = "1 / -1";
+      p.textContent = `Built with: ${frameworks.join(", ")}`;
+      els.scanStats.appendChild(p);
+    }
+  };
+
+  const renderScanActions = () => {
+    const count = state.picked.size;
+    els.scanActions.hidden = !count;
+    els.scanSelectedCount.textContent = `${count} selected`;
+    els.scanRemove.disabled = !count || !state.providerReady || state.busy;
+    els.scanAsk.disabled = !count;
+  };
+
+  const renderScanDetail = () => {
+    const category = state.scan ? scanCategories(state.scan).find((c) => c.id === state.scanCategory) : null;
+    els.scanDetail.hidden = !category;
+    if (!category) return;
+    els.scanDetailTitle.textContent = `${category.label.charAt(0).toUpperCase()}${category.label.slice(1)} (${category.count})`;
+    els.scanOutline.hidden = category.id !== "outline";
+    els.scanItems.hidden = category.id === "outline";
+    els.scanSelectAll.parentElement.hidden = category.id === "outline" || category.viewOnly;
+    if (category.id === "outline") {
+      els.scanOutline.textContent = category.outline;
+      return;
+    }
+    els.scanItems.replaceChildren();
+    const selectable = category.items.filter((item) => item.selector && !category.viewOnly);
+    els.scanSelectAll.checked = selectable.length > 0 && selectable.every((item) => state.picked.has(item.selector));
+    for (const item of category.items) {
+      const li = document.createElement("li");
+      li.className = `scan-item${state.picked.has(item.selector) ? " picked" : ""}`;
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = state.picked.has(item.selector);
+      box.disabled = category.viewOnly || !item.selector;
+      box.setAttribute("aria-label", `Select ${item.label || item.selector}`);
+      const text = document.createElement("div");
+      const label = document.createElement("span");
+      label.className = "scan-label";
+      label.textContent = item.label || item.selector;
+      text.append(label);
+      if (item.selector) {
+        const code = document.createElement("code");
+        code.textContent = item.selector;
+        text.append(code);
+        li.title = "Click to show it on the page";
+      }
+      li.append(box, text);
+      const toggle = (on) => {
+        if (on) state.picked.set(item.selector, item.label || item.selector);
+        else state.picked.delete(item.selector);
+        li.classList.toggle("picked", on);
+        box.checked = on;
+        renderScanActions();
+      };
+      box.addEventListener("click", (event) => {
+        event.stopPropagation();
+        toggle(box.checked);
+      });
+      li.addEventListener("click", () => {
+        if (!item.selector) return;
+        toTab("SIMPL_AI_FLASH", { selector: item.selector }).catch(() => {});
+      });
+      els.scanItems.appendChild(li);
+    }
+    renderScanActions();
+  };
+
   const showScan = async () => {
     showError(null);
     setBusy("Scanning the page…");
     try {
       const response = await send("SIMPL_AI_SCAN_TAB", { tabId: state.tabId });
       if (!response.ok) throw new Error(response.error || "Scan failed.");
-      const scan = response.scan;
-      const js = scan.javascript || {};
-      const stats = [
-        [scan.outline.split("\n").length, "page elements"],
-        [scan.media.length, "videos / audio"],
-        [scan.overlays.length, "pop-ups & sticky bars"],
-        [scan.interactive.buttons.length, "buttons"],
-        [(js.globals || []).length, "exposed functions"],
-        [scan.iframes.length, "embedded frames"]
-      ];
-      els.scanStats.replaceChildren(...stats.map(([value, label]) => {
-        const div = document.createElement("div");
-        div.className = "stat";
-        const strong = document.createElement("strong");
-        strong.textContent = value;
-        const small = document.createElement("small");
-        small.textContent = label;
-        div.append(strong, small);
-        return div;
-      }));
-      if (js.frameworks?.length) {
-        const div = document.createElement("p");
-        div.className = "meta";
-        div.style.gridColumn = "1 / -1";
-        div.textContent = `Built with: ${js.frameworks.join(", ")}`;
-        els.scanStats.appendChild(div);
-      }
-      els.scanRaw.textContent = JSON.stringify(scan, null, 1);
+      state.scan = response.scan;
+      // Keep picks that still exist after a rescan.
+      const present = new Set(scanCategories(state.scan).flatMap((c) => (c.items || []).map((i) => i.selector)));
+      for (const selector of [...state.picked.keys()]) if (!present.has(selector)) state.picked.delete(selector);
+      renderScanStats();
+      renderScanDetail();
+      renderScanActions();
+      els.scanRaw.textContent = JSON.stringify(state.scan, null, 1);
       els.scanCard.hidden = false;
     } catch (error) {
       showError(error);
@@ -668,20 +807,52 @@
     }
   };
 
+  const setFocus = (items) => {
+    state.focus = items;
+    els.focusChip.hidden = !items.length;
+    els.focusText.textContent = items.length
+      ? `Working on ${items.length} selected element${items.length === 1 ? "" : "s"}: ${items.slice(0, 3).map((i) => AI.clampText(i.label, 24)).join(", ")}${items.length > 3 ? "…" : ""}`
+      : "";
+  };
+
+  const pickedItems = () => [...state.picked.entries()].map(([selector, label]) => ({ selector, label }));
+
   // ------------------------------------------------------------ wiring
 
-  for (const example of EXAMPLES) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = example;
-    button.addEventListener("click", () => {
-      els.requestInput.value = example;
-      updateComposerState();
-      els.requestInput.focus();
-    });
-    els.examples.appendChild(button);
-  }
-
+  els.contextMode.addEventListener("change", async () => {
+    state.contextMode = els.contextMode.value === "full" ? "full" : "focused";
+    const data = await chrome.storage.sync.get(KEYS.settings);
+    const settings = { ...AI.DEFAULT_SETTINGS, ...(data[KEYS.settings] || {}), contextMode: state.contextMode, updatedAt: AI.nowIso() };
+    await chrome.storage.sync.set({ [KEYS.settings]: settings });
+  });
+  els.clearFocus.addEventListener("click", () => setFocus([]));
+  els.scanSelectAll.addEventListener("change", () => {
+    const category = state.scan ? scanCategories(state.scan).find((c) => c.id === state.scanCategory) : null;
+    for (const item of category?.items || []) {
+      if (!item.selector) continue;
+      if (els.scanSelectAll.checked) state.picked.set(item.selector, item.label || item.selector);
+      else state.picked.delete(item.selector);
+    }
+    renderScanDetail();
+  });
+  els.scanAsk.addEventListener("click", () => {
+    setFocus(pickedItems());
+    els.requestInput.focus();
+    els.composer.scrollIntoView({ block: "start", behavior: "smooth" });
+  });
+  els.scanRemove.addEventListener("click", () => {
+    const items = pickedItems();
+    if (!items.length) return;
+    setFocus(items);
+    const request = `Remove these ${items.length === 1 ? "element" : `${items.length} elements`} from the page: ${items.map((i) => `${AI.clampText(i.label, 40)} (${i.selector})`).join("; ")}`;
+    els.requestInput.value = request;
+    runGenerate({ request, mode: "create" });
+  });
+  els.retryFull.addEventListener("click", () => {
+    const result = state.result;
+    if (!result) return;
+    runGenerate({ ...result.payload, contextMode: "full", focusSelectors: [], previousPlan: undefined, feedback: undefined, report: undefined });
+  });
   els.requestInput.addEventListener("input", updateComposerState);
   els.requestInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) generate();
@@ -690,6 +861,7 @@
   els.scanButton.addEventListener("click", showScan);
   $("closeScan").addEventListener("click", () => {
     els.scanCard.hidden = true;
+    state.scanCategory = "";
   });
   els.previewButton.addEventListener("click", preview);
   els.undoPreview.addEventListener("click", undoPreview);
@@ -705,9 +877,11 @@
   els.refineButton.addEventListener("click", () => refine(els.refineInput.value));
   els.discardRepair.addEventListener("click", async () => {
     const presetId = state.result?.presetId;
+    const wasActive = state.result?.wasActive;
     await undoPreview();
     clearResult();
-    if (presetId) await toTab("SIMPL_AI_RUN_PRESET", { presetId }).catch(() => {});
+    // Put the old preset back only if it was on the page before the preview.
+    if (presetId && wasActive) await toTab("SIMPL_AI_RUN_PRESET", { presetId }).catch(() => {});
     await refreshActive();
   });
   els.saveRepair.addEventListener("click", saveRepair);

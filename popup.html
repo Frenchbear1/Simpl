@@ -4,42 +4,93 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Simpl</title>
+    <script src="ui-theme.js"></script>
     <link rel="stylesheet" href="popup.css">
   </head>
   <body>
     <main>
-      <header>
-        <img class="logo" src="icons/icon-32.png" alt="" width="24" height="24">
-        <div>
+      <header class="head">
+        <img class="logo" src="icons/icon-32.png" alt="" width="28" height="28">
+        <div class="head-text">
           <h1>Simpl</h1>
-          <p id="status">Checking this tab...</p>
+          <p id="siteHost" class="host">Checking this tab…</p>
         </div>
+        <button id="openOptions" class="icon-button" type="button" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        </button>
       </header>
 
-      <section class="actions">
-        <button id="togglePicker" class="primary" type="button">Pick Element</button>
-        <button id="undoLast" type="button">Undo Last</button>
-        <button id="openOptions" type="button">Manage Sites</button>
-        <button id="clearSite" class="danger" type="button">Clear Site</button>
+      <section class="hero" aria-label="Hide elements">
+        <button id="togglePicker" class="pick" type="button">
+          <span class="pick-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 4l6.5 16 2.3-6.7L19.5 11z"/><path d="m13 13 6 6"/></svg>
+          </span>
+          <span class="pick-text">
+            <strong id="pickLabel">Hide elements</strong>
+            <small id="pickHint">Click anything on the page to hide it</small>
+          </span>
+          <kbd id="pickShortcut" hidden></kbd>
+        </button>
+        <div class="hero-row">
+          <div class="count" id="hiddenCount" aria-live="polite">
+            <span class="count-num" id="countNum">0</span>
+            <span class="count-label" id="countLabel">hidden on this site</span>
+          </div>
+          <button id="undoLast" class="chip" type="button" title="Bring back the last hidden element">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+            Undo
+          </button>
+          <button id="clearSite" class="chip danger" type="button" title="Show everything hidden on this site again">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            <span id="clearLabel">Reset</span>
+          </button>
+        </div>
       </section>
 
-      <button id="toggleAds" class="ad-toggle" type="button">Ad Filters On</button>
+      <section class="cards">
+        <label class="card switch-card" for="adToggle">
+          <span class="card-icon shield" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>
+          </span>
+          <span class="card-text">
+            <strong>Ad blocking</strong>
+            <small id="adStatus">Blocking ads and trackers</small>
+          </span>
+          <input id="adToggle" type="checkbox" role="switch" checked>
+        </label>
 
-      <button id="openAi" class="ai-button" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l1.9 5.1 5.1 1.9-5.1 1.9L12 16.5l-1.9-5.1L5 9.5l5.1-1.9L12 2.5zm6.5 11l.95 2.55L22 17l-2.55.95L18.5 20.5l-.95-2.55L15 17l2.55-.95.95-2.55zM6 15l.7 1.8L8.5 17.5l-1.8.7L6 20l-.7-1.8-1.8-.7 1.8-.7L6 15z"/></svg>
-        <span id="openAiLabel">AI Modify</span>
-      </button>
+        <label class="card switch-card" for="siteToggle" id="siteCard" hidden>
+          <span class="card-icon shield" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+          </span>
+          <span class="card-text">
+            <strong id="siteLabel">This site</strong>
+            <small id="siteStatus">Filters on</small>
+          </span>
+          <input id="siteToggle" type="checkbox" role="switch" checked>
+        </label>
 
-      <details class="youtube" id="youtubeSection">
-        <summary id="youtubeHeading">
+        <button id="openAi" class="card ai-card" type="button">
+          <span class="card-icon sparkle" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.9L18.7 9.7l-4.9 1.8L12 16.4l-1.8-4.9L5.3 9.7l4.9-1.8z"/><path d="M18.5 14.5l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9z"/></svg>
+          </span>
+          <span class="card-text">
+            <strong id="openAiLabel">AI Modify</strong>
+            <small id="openAiHint">Describe a change to this page</small>
+          </span>
+          <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+      </section>
+
+      <section class="youtube" id="youtubeSection" hidden aria-labelledby="youtubeHeading">
+        <h2 id="youtubeHeading">
           <svg class="yt-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.6 7.2a2.5 2.5 0 0 0-1.76-1.77C18.27 5 12 5 12 5s-6.27 0-7.84.43A2.5 2.5 0 0 0 2.4 7.2C2 8.78 2 12 2 12s0 3.22.4 4.8a2.5 2.5 0 0 0 1.76 1.77C5.73 19 12 19 12 19s6.27 0 7.84-.43a2.5 2.5 0 0 0 1.76-1.77C22 15.22 22 12 22 12s0-3.22-.4-4.8zM10 15V9l5.2 3L10 15z"/></svg>
-          <span>YouTube viewer</span>
-          <svg class="yt-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7.4 8.6 4.6 4.6 4.6-4.6L18 10l-6 6-6-6z"/></svg>
-        </summary>
+          YouTube viewer
+        </h2>
         <label class="switch-row" for="youtubePreview">
           <span>
             <strong>Open videos in viewer</strong>
-            <small>Click a video to watch it in a large preview instead of leaving the page.</small>
+            <small>Watch in a large preview without leaving the page.</small>
           </span>
           <input id="youtubePreview" type="checkbox" role="switch">
         </label>
@@ -50,7 +101,16 @@
           </span>
           <input id="youtubeAdFilters" type="checkbox" role="switch">
         </label>
-      </details>
+      </section>
+
+      <p id="message" class="message" role="status" hidden></p>
+
+      <footer class="foot">
+        <button id="manageSites" class="link" type="button">Hidden elements</button>
+        <span class="dot" aria-hidden="true">·</span>
+        <button id="openShortcuts" class="link" type="button">Shortcuts</button>
+        <span id="version" class="version"></span>
+      </footer>
     </main>
 
     <script src="popup.js"></script>

@@ -147,10 +147,24 @@ const main = async () => {
     assert.equal(await panel.textContent("#resultTitle"), PLAN.title);
     const prompt = chatRequests.at(-1).messages.map((m) => m.content).join("\n");
     assert.match(prompt, /Hide the sidebar and cookie banner/);
-    assert.match(prompt, /siteApi/);
+    assert.match(prompt, /aside#sidebar/);
+    assert.match(prompt, /cookie-banner/);
+    assert.doesNotMatch(prompt, /siteApi/, "focused mode leaves out unrelated page scripts");
     assert.equal(chatRequests.at(-1).format, "json");
+    assert.match(await panel.textContent("#resultMeta"), /relevant parts only/);
+    console.log("✓ generate sends only the relevant parts of the page");
+
+    // Fallback: the same request with the whole page
+    const focusedChars = prompt.length;
+    await panel.click("#retryFull");
+    await panel.waitForFunction((n) => document.getElementById("resultMeta").textContent.includes("whole page"), null, { timeout: 20000 });
+    const fullPrompt = chatRequests.at(-1).messages.map((m) => m.content).join("\n");
+    assert.match(fullPrompt, /siteApi/);
+    assert.ok(fullPrompt.length > focusedChars, `whole page (${fullPrompt.length}) is bigger than focused (${focusedChars})`);
+    assert.equal(await panel.isVisible("#retryFull"), false);
     if (SHOTS) await panel.screenshot({ path: join(SHOTS, "panel-result.png"), fullPage: true });
-    console.log("✓ generate shows the AI plan");
+    console.log(`✓ "Try again with the whole page" resends the full scan (${focusedChars} → ${fullPrompt.length} chars)`);
+    assert.equal(await panel.locator("#examples").count(), 0, "suggested prompts are gone");
 
     // Preview
     await panel.click("#previewButton");
@@ -213,7 +227,23 @@ const main = async () => {
     assert.equal(chatRequests.length, before, "no AI call on revisit");
     await page.waitForFunction(() => document.querySelector("simpl-ai-ui")?.shadowRoot?.querySelector(".text")?.textContent, null, { timeout: 6000 });
     const toast = await page.evaluate(() => document.querySelector("simpl-ai-ui")?.shadowRoot?.querySelector(".text")?.textContent || "");
-    assert.match(toast, /Simpl applied|couldn't find/);
+    assert.match(toast, /Simpl applied/, "same missing count as last time: no warning");
+    const baseline = await worker.evaluate(async () => (await chrome.storage.local.get("simpl_ai_missing_baseline")).simpl_ai_missing_baseline);
+    const [baseKey] = Object.keys(baseline);
+    assert.match(baseKey, /\|http:\/\/127\.0\.0\.1:\d+\/article$/, "count is stored per page link");
+    assert.equal(baseline[baseKey].count, 1);
+    // Pretend nothing was missing last time: the warning should appear once.
+    await worker.evaluate(async (key) => {
+      const data = (await chrome.storage.local.get("simpl_ai_missing_baseline")).simpl_ai_missing_baseline;
+      data[key].count = 0;
+      await chrome.storage.local.set({ simpl_ai_missing_baseline: data });
+    }, baseKey);
+    await page.reload();
+    await page.waitForFunction(() => /now can't find/.test(document.querySelector("simpl-ai-ui")?.shadowRoot?.querySelector(".text")?.textContent || ""), null, { timeout: 8000 });
+    assert.match(await page.evaluate(() => document.querySelector("simpl-ai-ui").shadowRoot.querySelector(".text").textContent), /now can't find 1 part of this page \(was 0\)/);
+    await page.reload();
+    await page.waitForFunction(() => /Simpl applied/.test(document.querySelector("simpl-ai-ui")?.shadowRoot?.querySelector(".text")?.textContent || ""), null, { timeout: 8000 });
+    console.log("✓ missing-part warning shows only when the count for this page goes up");
     const status = await worker.evaluate(async () => (await chrome.storage.local.get("simpl_ai_preset_status")).simpl_ai_preset_status);
     assert.equal(Object.values(status)[0].unmatched, 1);
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "page-auto-applied.png") });
@@ -251,6 +281,44 @@ const main = async () => {
     await page.waitForTimeout(300);
     assert.equal(await page.evaluate(() => document.body.dataset.marked), undefined);
     console.log("✓ JavaScript changes run in the page world and undo via undoJs");
+
+    // Clickable scan: list pop-ups, pick one, ask the AI to remove just that
+    nextPlan = { ...PLAN, title: "Remove cookie banner", actions: [{ type: "hide", selector: ".cookie-banner" }], css: "" };
+    await panel.evaluate((id) => chrome.tabs.sendMessage(id, { type: "SIMPL_AI_UNDO_ALL" }), tabId);
+    await panel.click("#scanButton");
+    await panel.waitForSelector("#scanCard:not([hidden])");
+    await panel.click("#scanStats button.stat:has-text('pop-ups')");
+    await panel.waitForSelector("#scanItems .scan-item");
+    const overlayRow = panel.locator("#scanItems .scan-item", { hasText: "cookie" }).first();
+    await overlayRow.locator("input").check();
+    assert.match(await panel.textContent("#scanSelectedCount"), /1 selected/);
+    await panel.click("#scanStats button.stat:has-text('buttons')");
+    await panel.waitForSelector("#scanItems .scan-item");
+    assert.ok(await panel.locator("#scanItems .scan-item").count() > 0, "buttons are listed");
+    if (SHOTS) await panel.screenshot({ path: join(SHOTS, "panel-scan.png"), fullPage: true });
+    await panel.click("#scanRemove");
+    await panel.waitForFunction(() => document.getElementById("resultTitle").textContent === "Remove cookie banner", null, { timeout: 20000 });
+    const pickedPrompt = chatRequests.at(-1).messages.map((m) => m.content).join("\n");
+    assert.match(pickedPrompt, /Elements the user selected/);
+    assert.match(pickedPrompt, /cookie-banner/);
+    assert.doesNotMatch(pickedPrompt, /siteApi/);
+    assert.equal(await panel.isVisible("#focusChip"), true);
+    await panel.click("#clearFocus");
+    assert.equal(await panel.isVisible("#focusChip"), false);
+    console.log(`✓ scan categories open, picked elements go to the AI on their own (${pickedPrompt.length} chars)`);
+
+    // Out-of-order undo of two changes that touch the same style, plus media and scroll undo
+    const both = await page.evaluate(() => getComputedStyle(document.querySelector("h1")).display);
+    const a = await panel.evaluate((id) => chrome.tabs.sendMessage(id, { type: "SIMPL_AI_APPLY", plan: { actions: [{ type: "hide", selector: "h1" }] }, label: "A" }), tabId);
+    const b = await panel.evaluate((id) => chrome.tabs.sendMessage(id, { type: "SIMPL_AI_APPLY", plan: { actions: [{ type: "hide", selector: "h1" }, { type: "media", selector: "#clip", op: "seek", value: 0 }] }, label: "B" }), tabId);
+    await panel.evaluate(([id, modId]) => chrome.tabs.sendMessage(id, { type: "SIMPL_AI_UNDO", modId }), [tabId, a.modId]);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("h1")).display), "none", "B still hides after undoing A first");
+    await panel.evaluate(([id, modId]) => chrome.tabs.sendMessage(id, { type: "SIMPL_AI_UNDO", modId }), [tabId, b.modId]);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("h1")).display), both, "fully restored after both undos");
+    assert.equal(await page.evaluate(() => document.querySelector("h1").getAttribute("style")), null);
+    const late = await panel.evaluate((id) => chrome.tabs.sendMessage(id, { type: "SIMPL_AI_APPLY", plan: { actions: [{ type: "scroll", selector: "#late-anchor" }] }, label: "Scroll" }), tabId);
+    assert.equal(late.report.actions[0].matched, 0, "scroll to a missing target is not reported as done");
+    console.log("✓ out-of-order undo keeps the other change; scroll waits for its target");
 
     // Options pages render
     const options = await context.newPage();
