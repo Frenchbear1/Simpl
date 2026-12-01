@@ -206,7 +206,7 @@ importScripts("ai-shared.js", "ai-providers.js", "ai-crypto.js", "ai-background.
 
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: ["cosmetic.js", "content.js", "youtube-preview.js", "ai-shared.js", "ai-content.js"]
+      files: ["cosmetic.js", "vanish-fx.js", "content.js", "youtube-preview.js", "ai-shared.js", "ai-content.js"]
     });
   };
 
