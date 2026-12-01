@@ -17,7 +17,8 @@
     collapse: true,
     hints: true,
     logActivity: true,
-    aiNames: true
+    aiNames: true,
+    miniStyle: "text"
   };
   const STYLE_ID = "dh-persisted-hidden-style";
   const YOUTUBE_AD_STYLE_ID = "simpl-youtube-ad-style";
@@ -676,27 +677,58 @@
   const minimizeRules = () =>
     state.rules.filter((rule) => rule.enabled !== false && rule.mode === "minimize" && sanitizeSelector(rule.selector));
 
+  // Three looks for a minimized element, picked in Settings → Appearance:
+  // "text" (default) is just its name in small muted text, "icon" is one small
+  // icon with the name as a tooltip, and "bar" is a full-width dashed bar.
+  const MINI_STYLES = ["text", "icon", "bar"];
   const MINI_STYLE = `
-    :host { all: initial; display: block; box-sizing: border-box; margin: 6px 0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-    button {
-      all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%;
-      min-height: 34px; padding: 7px 12px; border: 1px dashed rgba(120, 130, 145, .55); border-radius: 10px;
-      background: rgba(120, 130, 145, .08); color: #4b5563; font-size: 13px; line-height: 1.3; cursor: pointer;
-      animation: in 200ms ease;
+    :host { all: initial; display: block; box-sizing: border-box; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    button { all: unset; box-sizing: border-box; cursor: pointer; animation: in 160ms ease; }
+    button:focus-visible { outline: 2px solid #38a3d1; outline-offset: 2px; border-radius: 4px; }
+    svg { flex: none; }
+    .ic-open { display: none; }
+    :host([open]) .ic-closed { display: none; }
+    :host([open]) .ic-open { display: block; }
+
+    /* text */
+    :host([data-style="text"]) { margin: 4px 0; }
+    :host([data-style="text"]) button { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; color: #6b7280; font-size: 12.5px; line-height: 1.4; }
+    :host([data-style="text"]) button:hover .name { text-decoration: underline; text-underline-offset: 2px; color: #374151; }
+    :host([data-style="text"]) svg, :host([data-style="text"]) .verb { display: none !important; }
+    :host([data-style="text"]) .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    :host([data-style="text"]) .hint { flex: none; opacity: .7; font-size: 11.5px; }
+
+    /* icon */
+    :host([data-style="icon"]) { margin: 2px 0; }
+    :host([data-style="icon"]) button { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; color: #9ca3af; }
+    :host([data-style="icon"]) button:hover { color: #374151; background: rgba(120, 130, 145, .14); }
+    :host([data-style="icon"]) svg { width: 15px; height: 15px; }
+    :host([data-style="icon"]) .verb, :host([data-style="icon"]) .name, :host([data-style="icon"]) .hint { display: none; }
+
+    /* bar */
+    :host([data-style="bar"]) { margin: 6px 0; }
+    :host([data-style="bar"]) button {
+      display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 7px 12px;
+      border: 1px dashed rgba(120, 130, 145, .55); border-radius: 10px; background: rgba(120, 130, 145, .08);
+      color: #4b5563; font-size: 13px; line-height: 1.3;
     }
-    button:hover { background: rgba(56, 163, 209, .12); border-color: rgba(56, 163, 209, .7); color: #1f2937; }
-    button:focus-visible { outline: 2px solid #38a3d1; outline-offset: 2px; }
-    .chev { flex: none; width: 14px; height: 14px; transition: transform 160ms ease; }
-    :host([open]) .chev { transform: rotate(90deg); }
-    .verb { flex: none; font-weight: 700; }
-    .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .brand { flex: none; margin-left: auto; font-size: 11px; opacity: .55; }
+    :host([data-style="bar"]) button:hover { background: rgba(56, 163, 209, .12); border-color: rgba(56, 163, 209, .7); color: #1f2937; }
+    :host([data-style="bar"]) svg { width: 14px; height: 14px; }
+    :host([data-style="bar"]) .verb { flex: none; font-weight: 700; }
+    :host([data-style="bar"]) .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    :host([data-style="bar"]) .hint { display: none; }
+
     @media (prefers-color-scheme: dark) {
-      button { color: #cbd5e1; background: rgba(148, 163, 184, .12); border-color: rgba(148, 163, 184, .45); }
-      button:hover { color: #f1f5f9; }
+      :host([data-style="text"]) button { color: #9ca3af; }
+      :host([data-style="text"]) button:hover .name { color: #e5e7eb; }
+      :host([data-style="icon"]) button:hover { color: #e5e7eb; }
+      :host([data-style="bar"]) button { color: #cbd5e1; background: rgba(148, 163, 184, .12); border-color: rgba(148, 163, 184, .45); }
+      :host([data-style="bar"]) button:hover { color: #f1f5f9; }
     }
-    @keyframes in { from { opacity: 0; transform: translateY(-2px); } }
+    @keyframes in { from { opacity: 0; } }
   `;
+  const MINI_ICONS = `<svg class="ic-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-3 4.2M6.2 6.3A13 13 0 0 0 2 12c1 2.5 5 7 10 7a9.8 9.8 0 0 0 4.3-1"/></svg><svg class="ic-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12c1-2.5 5-7 10-7s9 4.5 10 7c-1 2.5-5 7-10 7S3 14.5 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
+  const miniStyle = () => (MINI_STYLES.includes(state.uiPrefs?.miniStyle) ? state.uiPrefs.miniStyle : "text");
 
   // A rule that matches several elements (search results, feed cards) gets one
   // bar per element, so quote each element's own heading instead of the first one's.
@@ -714,17 +746,21 @@
 
   const renderMiniBar = (bar, rule, open, target) => {
     bar.toggleAttribute("open", open);
+    bar.setAttribute("data-style", miniStyle());
     const button = bar.shadowRoot.querySelector("button");
+    const label = miniLabel(rule, target);
     button.setAttribute("aria-expanded", String(open));
+    button.setAttribute("aria-label", `${open ? "Fold up" : "Show"} ${label}`);
     button.querySelector(".verb").textContent = open ? "Minimize" : "Expand";
-    button.querySelector(".name").textContent = miniLabel(rule, target);
-    button.title = open ? "Fold this back up (Simpl)" : "Show this part of the page (Simpl)";
+    button.querySelector(".name").textContent = label;
+    button.querySelector(".hint").textContent = open ? "· fold up" : "";
+    button.title = open ? `Fold up: ${label}` : `Show: ${label}`;
   };
 
   const createMiniBar = (target, rule, multi) => {
     const bar = document.createElement(MINI_TAG);
     const shadow = bar.attachShadow({ mode: "open" });
-    shadow.innerHTML = `<style>${MINI_STYLE}</style><button type="button"><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span class="verb"></span><span class="name"></span><span class="brand">Simpl</span></button>`;
+    shadow.innerHTML = `<style>${MINI_STYLE}</style><button type="button">${MINI_ICONS}<span class="verb"></span><span class="name"></span><span class="hint"></span></button>`;
     const record = { bar, target, ruleId: rule.id, multi };
     shadow.querySelector("button").addEventListener("click", (event) => {
       event.preventDefault();
@@ -1323,6 +1359,10 @@ ${youtubeAdSelectors.join(",\n")} {
       const accent = globalThis.SimplVanish?.ACCENTS?.[state.uiPrefs.accent] || "#38a3d1";
       state.uiHost.style.setProperty("--dh-accent", accent);
       state.uiHost.toggleAttribute("data-no-hints", state.uiPrefs.hints === false);
+    }
+    for (const [target, record] of state.miniBars || []) {
+      const rule = state.rules.find((item) => item.id === record.ruleId);
+      if (rule) renderMiniBar(record.bar, rule, target.hasAttribute(MINI_OPEN_ATTR), record.multi ? target : null);
     }
   };
 

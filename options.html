@@ -71,6 +71,7 @@
               <h2>Quick start</h2>
               <p>Click the Simpl icon in your toolbar on any website, then:</p>
             </div>
+            <a class="button ghost" href="welcome.html" target="_blank" rel="noopener">Welcome tour</a>
           </div>
           <ol class="steps">
             <li><span class="step-num">1</span><div><strong>Hide elements</strong><small>Press <kbd id="pickerKey">Alt+Shift+H</kbd>, hover anything and click it. Shift+wheel picks a bigger or smaller part.</small></div></li>
@@ -564,6 +565,20 @@
             </div>
           </div>
           <label class="setting"><input id="prefCollapse" type="checkbox" role="switch"><span><strong>Close the gap smoothly</strong><small>The page slides together instead of jumping when something disappears.</small></span></label>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Minimized elements</h2>
+              <p>What sits in place of something you minimized. Click it on the page to show the element again.</p>
+            </div>
+          </div>
+          <div class="mini-styles" role="radiogroup" aria-label="Minimized element style">
+            <label class="option-card mini-card"><input type="radio" name="miniStyle" value="text"><span><strong>Text</strong><small>Just its name in small grey text.</small><span class="mini-preview"><span class="mp-line"></span><span class="mp-text">Comments</span><span class="mp-line short"></span></span></span></label>
+            <label class="option-card mini-card"><input type="radio" name="miniStyle" value="icon"><span><strong>Icon</strong><small>One small icon. Hover it to see the name.</small><span class="mini-preview"><span class="mp-line"></span><span class="mp-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-3 4.2M6.2 6.3A13 13 0 0 0 2 12c1 2.5 5 7 10 7a9.8 9.8 0 0 0 4.3-1"/></svg></span><span class="mp-line short"></span></span></span></label>
+            <label class="option-card mini-card"><input type="radio" name="miniStyle" value="bar"><span><strong>Bar</strong><small>A full-width bar that's easy to spot.</small><span class="mini-preview"><span class="mp-line"></span><span class="mp-bar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-3 4.2M6.2 6.3A13 13 0 0 0 2 12c1 2.5 5 7 10 7a9.8 9.8 0 0 0 4.3-1"/></svg><b>Expand</b> Comments</span><span class="mp-line short"></span></span></span></label>
+          </div>
         </section>
 
         <section class="panel">

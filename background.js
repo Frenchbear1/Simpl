@@ -163,7 +163,13 @@ importScripts("sites-sync.js");
     }
   });
 
-  chrome.runtime.onInstalled.addListener(createContextMenus);
+  chrome.runtime.onInstalled.addListener((details) => {
+    createContextMenus();
+    // First install only: show the short welcome tour. Updates stay quiet.
+    if (details?.reason === "install") {
+      chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") }).catch(() => {});
+    }
+  });
   chrome.runtime.onStartup.addListener(createContextMenus);
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

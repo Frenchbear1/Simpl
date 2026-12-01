@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Welcome to Simpl</title>
+    <script src="ui-theme.js"></script>
+    <link rel="stylesheet" href="welcome.css">
+  </head>
+  <body>
+    <main class="wrap">
+      <header class="hero">
+        <img src="icons/icon-128.png" alt="" width="64" height="64">
+        <div>
+          <h1>Welcome to Simpl</h1>
+          <p>Simpl is ready. Here are the three things it does, in about a minute.</p>
+        </div>
+      </header>
+
+      <section class="step" aria-labelledby="s1">
+        <div class="step-head">
+          <span class="step-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-3 4.2M6.2 6.3A13 13 0 0 0 2 12c1 2.5 5 7 10 7a9.8 9.8 0 0 0 4.3-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg></span>
+          <div>
+            <span class="step-num">1</span>
+            <h2 id="s1">Hide anything on any page</h2>
+            <p>Press <kbd id="pickerKey">Alt+Shift+H</kbd> and click what you don't want to see, or right-click it and choose <strong>Hide this element</strong>. Simpl remembers it, so it stays gone next time.</p>
+          </div>
+        </div>
+        <div class="try">
+          <p class="try-label">Try it: click the clutter.</p>
+          <div class="fake-page" id="fakePage">
+            <div class="fake-bar"><span></span><span></span><span></span></div>
+            <button class="fake-card ad" type="button" data-demo><span class="tag">Sponsored</span><b>You won't believe this one trick</b><i></i></button>
+            <div class="fake-card main"><b>The article you came for</b><i></i><i></i><i class="short"></i></div>
+            <button class="fake-card side" type="button" data-demo><span class="tag">Trending</span><b>20 links you didn't ask for</b><i></i></button>
+          </div>
+          <button class="link" id="demoReset" type="button" hidden>Bring them back</button>
+          <p class="tip">Want it out of the way but still there? Choose <strong>Minimize</strong> in the picker and it folds down to just its name.</p>
+        </div>
+      </section>
+
+      <section class="step" aria-labelledby="s2">
+        <div class="step-head">
+          <span class="step-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></span>
+          <div>
+            <span class="step-num">2</span>
+            <h2 id="s2">Ads and trackers are already blocked</h2>
+            <p>Simpl uses the same community lists as the best ad blockers, and blocks known scam and malware sites. Two more lists are off by default. Turn them on if you like:</p>
+          </div>
+        </div>
+        <div class="toggles">
+          <label class="toggle"><span><strong>Cookie banners</strong><small>Hides “we use cookies” pop-ups.</small></span><input type="checkbox" role="switch" data-list="cookies"></label>
+          <label class="toggle"><span><strong>Annoyances</strong><small>Newsletter pop-ups, chat bubbles, social buttons and app banners.</small></span><input type="checkbox" role="switch" data-list="annoyances"></label>
+        </div>
+        <p class="status" id="listStatus" role="status"></p>
+      </section>
+
+      <section class="step" aria-labelledby="s3">
+        <div class="step-head">
+          <span class="step-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span>
+          <div>
+            <span class="step-num">3</span>
+            <h2 id="s3">Change any website by asking</h2>
+            <p>Press <kbd id="aiKey">Alt+Shift+M</kbd> and describe it: “make the text bigger”, “remove the sidebar”, “dark mode for this site”. Save a change and it applies every visit. You bring the AI, and there are free options.</p>
+          </div>
+        </div>
+        <div class="row">
+          <a class="button primary" href="options.html#ai">Set up AI</a>
+          <span class="muted">Optional. Everything else works without it.</span>
+        </div>
+      </section>
+
+      <section class="pin">
+        <div>
+          <strong>Pin Simpl to your toolbar</strong>
+          <p>Click the puzzle piece next to the address bar, then the pin beside Simpl. One click then opens the hide picker, the ad-block switch and AI.</p>
+        </div>
+        <div class="row">
+          <a class="button" href="options.html#overview">Open settings</a>
+          <button class="button primary" id="done" type="button">I'm all set</button>
+        </div>
+      </section>
+    </main>
+    <script src="vanish-fx.js"></script>
+    <script src="welcome.js"></script>
+  </body>
+</html>

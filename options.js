@@ -24,7 +24,8 @@
     confirmClear: true,
     logActivity: true,
     aiNames: true,
-    showSelectors: false
+    showSelectors: false,
+    miniStyle: "text"
   });
 
   const $ = (id) => document.getElementById(id);
@@ -684,7 +685,7 @@
 
   const renderPrefs = () => {
     const prefs = state.prefs;
-    for (const name of ["theme", "accent", "vanish"]) {
+    for (const name of ["theme", "accent", "vanish", "miniStyle"]) {
       for (const input of document.querySelectorAll(`input[name="${name}"]`)) {
         input.checked = input.value === prefs[name];
       }
@@ -698,7 +699,7 @@
     $("vanishStage").style.setProperty("--demo-accent", accent);
   };
 
-  for (const name of ["theme", "accent", "vanish"]) {
+  for (const name of ["theme", "accent", "vanish", "miniStyle"]) {
     for (const input of document.querySelectorAll(`input[name="${name}"]`)) {
       input.addEventListener("change", () => {
         if (input.checked) {
