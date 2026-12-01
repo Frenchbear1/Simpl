@@ -920,9 +920,78 @@ Rules:
     chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
   });
 
+  // ------------------------------------------------------------ element names
+
+  // Turns hidden-element selectors into short names a non-coder understands
+  // ("Footer cards", "Sponsored products"). Used right after a pick (quietly) and
+  // by the settings page's "Name with AI" button. Without an AI provider it just
+  // returns ok:false and the code-made names stay.
+  const SITES_KEY = "dh_sites";
+  const NAME_SYSTEM_PROMPT = [
+    "You name parts of web pages that a user chose to hide, for a settings list read by people who do not know code.",
+    "For each item, return a short plain-English name of 2 to 5 words that says what the thing is, like \"Footer links\", \"Sponsored products\", \"Cookie banner\", \"Recommended videos\" or \"Empty cart message\".",
+    "Use the site, the CSS selector, the current name and the text sample as clues. Sentence case, no quotes, no trailing period, no code words like div, class, container or wrapper.",
+    "If several elements match (count > 1), use a plural name.",
+    "Reply with JSON only: {\"names\":[{\"id\":\"...\",\"name\":\"...\"}]}"
+  ].join("\n");
+
+  const nameElements = async (message) => {
+    const host = String(message.host || "");
+    let active;
+    try {
+      active = await getActiveConfig();
+    } catch (error) {
+      return { ok: false, noAi: true, error: error.message };
+    }
+    const { providerId, config, settings } = active;
+    const sites = (await local.get(SITES_KEY))[SITES_KEY] || {};
+    const site = sites[host];
+    if (!site || !Array.isArray(site.rules)) return { ok: false, error: "Website not found." };
+    const wanted = Array.isArray(message.ruleIds) && message.ruleIds.length ? new Set(message.ruleIds) : null;
+    const rules = site.rules
+      .filter((rule) => rule.selector && (wanted ? wanted.has(rule.id) : true))
+      .filter((rule) => message.force || rule.nameSource !== "user")
+      .slice(0, 40);
+    if (!rules.length) return { ok: true, named: 0 };
+
+    const withText = settings.includeTextSnippets !== false;
+    const items = rules.map((rule) => ({
+      id: rule.id,
+      selector: String(rule.selector).slice(0, 200),
+      current: rule.name || "",
+      count: rule.matchCount || 1,
+      ...(withText && rule.sample ? { text: String(rule.sample).slice(0, 240) } : {})
+    }));
+    const user = `Site: ${host}\nItems:\n${JSON.stringify(items, null, 1)}`;
+    const { text } = await Providers.complete(providerId, config, { system: NAME_SYSTEM_PROMPT, user, json: true, maxTokens: 800 });
+    const parsed = AI.extractJson(text);
+    const list = Array.isArray(parsed?.names) ? parsed.names : Array.isArray(parsed) ? parsed : [];
+    const names = new Map();
+    for (const entry of list) {
+      const name = String(entry?.name || "").replace(/["“”]/g, "").replace(/\s+/g, " ").replace(/\.$/, "").trim().slice(0, 60);
+      if (entry?.id && name) names.set(String(entry.id), name);
+    }
+
+    // Re-read right before writing so a pick made meanwhile isn't lost.
+    const fresh = (await local.get(SITES_KEY))[SITES_KEY] || {};
+    const freshSite = fresh[host];
+    if (!freshSite) return { ok: false, error: "Website not found." };
+    let named = 0;
+    for (const rule of freshSite.rules || []) {
+      const name = names.get(rule.id);
+      if (!name || (!message.force && rule.nameSource === "user")) continue;
+      rule.name = name;
+      rule.nameSource = "ai";
+      named += 1;
+    }
+    if (named) await local.set({ [SITES_KEY]: fresh });
+    return { ok: true, named };
+  };
+
   // ------------------------------------------------------------ messages
 
   const handlers = {
+    SIMPL_AI_NAME_ELEMENTS: (message) => nameElements(message),
     SIMPL_AI_GENERATE: (message) => generate(message),
     SIMPL_AI_SCAN_TAB: async (message) => {
       const settings = await getSettings();

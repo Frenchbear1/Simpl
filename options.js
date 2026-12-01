@@ -22,7 +22,9 @@
     collapse: true,
     hints: true,
     confirmClear: true,
-    logActivity: true
+    logActivity: true,
+    aiNames: true,
+    showSelectors: false
   });
 
   const $ = (id) => document.getElementById(id);
@@ -47,6 +49,8 @@
   const importData = $("importData");
   const siteButtonTemplate = $("siteButtonTemplate");
   const ruleTemplate = $("ruleTemplate");
+  const aiNameRules = $("aiNameRules");
+  const showSelectors = $("showSelectors");
   const toast = $("toast");
 
   const state = {
@@ -289,7 +293,11 @@
     detailHost.textContent = state.selectedHost;
     avatarFor(detailAvatar, state.selectedHost);
     detailMeta.textContent =
-      `${onCount} of ${plural(rules.length, "selector")} on · updated ${formatDate(site.updatedAt)}`;
+      `${onCount} of ${plural(rules.length, "hidden part")} on · updated ${formatDate(site.updatedAt)}`;
+    const showCode = state.prefs.showSelectors === true;
+    showSelectors.checked = showCode;
+    rulesList.classList.toggle("show-code", showCode);
+    aiNameRules.hidden = !state.aiProvider || !rules.some((rule) => rule.selector);
     const origin = site.origin || `https://${state.selectedHost}`;
     openSite.href = /^https?:\/\//.test(origin) ? origin : `https://${state.selectedHost}`;
 
@@ -298,14 +306,59 @@
       const row = fragment.querySelector(".rule-row");
       const enabled = fragment.querySelector(".rule-enabled");
       const selector = fragment.querySelector(".rule-selector");
+      const nameInput = fragment.querySelector(".rule-name");
+      const detail = fragment.querySelector(".rule-detail");
+      const mode = fragment.querySelector(".rule-mode");
       const save = fragment.querySelector(".save-rule");
       const del = fragment.querySelector(".delete-rule");
+      const shown = window.SimplNames?.display(rule) || { name: rule.selector || "", detail: "" };
 
       enabled.checked = rule.enabled !== false;
       selector.value = rule.selector || "";
       selector.title = rule.label ? `Picked: ${rule.label}` : "";
+      nameInput.value = rule.selector ? shown.name : "New hidden part";
+      nameInput.title = rule.nameSource === "ai" ? "Named by your AI. Click to rename." : "Click to rename";
+      detail.textContent = shown.detail ? `“${shown.detail}”` : "";
+      detail.title = rule.sample || "";
+      detail.hidden = !shown.detail;
+      mode.value = rule.mode === "minimize" ? "minimize" : "hide";
       row.classList.toggle("off", rule.enabled === false);
+      row.classList.toggle("needs-code", !rule.selector);
       save.hidden = true;
+
+      const saveName = async () => {
+        const value = nameInput.value.replace(/\s+/g, " ").trim();
+        if (!value) {
+          nameInput.value = shown.name;
+          return;
+        }
+        if (value === shown.name) {
+          return;
+        }
+        rule.name = value;
+        rule.nameSource = "user";
+        rule.updatedAt = nowIso();
+        site.updatedAt = nowIso();
+        await saveSites();
+        showToast("Renamed");
+      };
+      nameInput.addEventListener("change", saveName);
+      nameInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          nameInput.blur();
+        } else if (event.key === "Escape") {
+          nameInput.value = shown.name;
+          nameInput.blur();
+        }
+      });
+
+      mode.addEventListener("change", async () => {
+        rule.mode = mode.value === "minimize" ? "minimize" : "hide";
+        rule.updatedAt = nowIso();
+        site.updatedAt = nowIso();
+        await saveSites();
+        showToast(rule.mode === "minimize" ? "Shows as a small bar you can expand" : "Hidden completely");
+      });
 
       selector.addEventListener("input", () => {
         save.hidden = selector.value.trim() === (rule.selector || "");
@@ -324,6 +377,13 @@
         if (!value) {
           selector.focus();
           return;
+        }
+        if (rule.selector !== value && rule.nameSource !== "user") {
+          // The old name described the old selector.
+          delete rule.name;
+          delete rule.detail;
+          delete rule.sample;
+          delete rule.nameSource;
         }
         rule.selector = value;
         rule.enabled = enabled.checked;
@@ -360,6 +420,7 @@
 
   const activityLabels = {
     hide: "Hid",
+    minimize: "Minimized",
     undo: "Restored",
     activated: "Picker on",
     "clear-site": "Reset site"
@@ -374,9 +435,13 @@
       const type = document.createElement("strong");
       type.textContent = activityLabels[entry.type] || entry.type || "Event";
 
-      const detail = document.createElement("code");
+      const readable = entry.selector && state.prefs.showSelectors !== true;
+      const detail = document.createElement(readable ? "span" : "code");
+      detail.className = "activity-detail";
       detail.title = entry.selector || entry.url || "";
-      detail.textContent = entry.selector || entry.host || entry.url || "";
+      detail.textContent = readable
+        ? (entry.name || window.SimplNames?.fromSelector(entry.selector) || entry.selector)
+        : (entry.selector || entry.host || entry.url || "");
 
       const time = document.createElement("span");
       time.textContent = timeAgo(entry.timestamp);
@@ -627,6 +692,7 @@
     $("prefCollapse").checked = prefs.collapse !== false;
     $("prefHints").checked = prefs.hints !== false;
     $("prefConfirmClear").checked = prefs.confirmClear !== false;
+    $("prefAiNames").checked = prefs.aiNames !== false;
     $("prefLogActivity").checked = prefs.logActivity !== false;
     const accent = window.SimplVanish?.ACCENTS?.[prefs.accent] || "#38a3d1";
     $("vanishStage").style.setProperty("--demo-accent", accent);
@@ -645,6 +711,7 @@
   $("prefCollapse").addEventListener("change", (event) => savePrefs({ collapse: event.currentTarget.checked }));
   $("prefHints").addEventListener("change", (event) => savePrefs({ hints: event.currentTarget.checked }));
   $("prefConfirmClear").addEventListener("change", (event) => savePrefs({ confirmClear: event.currentTarget.checked }));
+  $("prefAiNames").addEventListener("change", (event) => savePrefs({ aiNames: event.currentTarget.checked }));
   $("prefLogActivity").addEventListener("change", (event) => savePrefs({ logActivity: event.currentTarget.checked }));
   $("openShortcuts").addEventListener("click", () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" }));
 
@@ -715,6 +782,34 @@
     await saveSites();
     const inputs = rulesList.querySelectorAll(".rule-selector");
     inputs[inputs.length - 1]?.focus();
+  });
+
+  showSelectors.addEventListener("change", () => {
+    savePrefs({ showSelectors: showSelectors.checked }, "");
+    render();
+  });
+
+  aiNameRules.addEventListener("click", async () => {
+    const host = state.selectedHost;
+    if (!host) {
+      return;
+    }
+    aiNameRules.disabled = true;
+    const before = aiNameRules.textContent;
+    aiNameRules.textContent = "Naming…";
+    try {
+      const result = await chrome.runtime.sendMessage({ type: "SIMPL_AI_NAME_ELEMENTS", host });
+      if (!result?.ok) {
+        showToast(result?.error || "The AI couldn't name these.");
+      } else {
+        showToast(result.named ? `Renamed ${plural(result.named, "item")}` : "Nothing to rename (your own names are kept)");
+      }
+    } catch (error) {
+      showToast(error?.message || "The AI couldn't name these.");
+    } finally {
+      aiNameRules.disabled = false;
+      aiNameRules.textContent = before;
+    }
   });
 
   const setAll = async (enabled) => {

@@ -1276,7 +1276,7 @@ button.demo-card:active:not(:disabled) {
 
 .rule-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   gap: 10px;
   align-items: center;
   padding: 6px 6px 6px 10px;
@@ -1296,6 +1296,97 @@ button.demo-card:active:not(:disabled) {
   background: var(--surface-2);
 }
 
+.rule-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rule-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rule-row .rule-name {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 4ch;
+  max-width: 100%;
+  field-sizing: content;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.rule-row .rule-name:hover {
+  border-color: var(--line);
+}
+
+.rule-row .rule-name:focus {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
+.rule-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rule-row .rule-selector {
+  display: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.rules-list.show-code .rule-selector,
+.rule-row.needs-code .rule-selector {
+  display: block;
+}
+
+.rule-row .rule-mode {
+  width: auto;
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+}
+
+.code-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.activity-item .activity-detail {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-item.type-minimize strong {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.rule-row.off .rule-name,
 .rule-row.off .rule-selector {
   color: var(--muted);
   text-decoration: line-through;

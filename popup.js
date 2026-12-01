@@ -65,7 +65,7 @@
 
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        files: ["cosmetic.js", "vanish-fx.js", "content.js", "youtube-preview.js", "ai-shared.js", "ai-content.js"]
+        files: ["cosmetic.js", "vanish-fx.js", "element-names.js", "content.js", "youtube-preview.js", "ai-shared.js", "ai-content.js"]
       });
 
       return chrome.tabs.sendMessage(tab.id, { type });
