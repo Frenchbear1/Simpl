@@ -560,10 +560,15 @@ const splitDomains = (value, separator = "|") => {
 const findOptionDelimiter = (line) => {
   // The last unescaped "$" that is not inside a regex starts the options.
   if (line.startsWith("/")) {
-    const end = line.lastIndexOf("/");
-    if (end > 0) {
-      const after = line.indexOf("$", end);
-      return after;
+    // A regex ends at the first "/$" followed by options, or at the end.
+    for (let index = 1; index < line.length - 1; index += 1) {
+      if (line[index] === "/" && line[index + 1] === "$" && line[index - 1] !== "\\" &&
+        /^[~a-z0-9_-]+(?:[=,]|$)/i.test(line.slice(index + 2))) {
+        return index + 1;
+      }
+    }
+    if (line.endsWith("/")) {
+      return -1;
     }
   }
   for (let index = line.length - 1; index >= 0; index -= 1) {
@@ -614,11 +619,37 @@ const isValidDnrUrlFilter = (pattern) => {
 };
 
 // RE2 (used by Chrome) does not support look-around or back-references.
+// Regexes Chrome reported as unsupported in an earlier build (see
+// tools/check-regexes.mjs); kept so builds without a browser skip them too.
+const KNOWN_BAD_REGEXES = new Set(
+  existsSync(join(TOOL_DIR, "unsupported-regexes.json"))
+    ? JSON.parse(readFileSync(join(TOOL_DIR, "unsupported-regexes.json"), "utf8"))
+    : []
+);
+
 const isRe2Compatible = (source) => {
   if (source.length > 1_000 || /[^\x20-\x7E]/.test(source)) {
     return false;
   }
   if (/\(\?[=!<]|\(\?<[=!]|\\[1-9]|\\[pP]\{|\(\?[a-z]*[ux]/.test(source)) {
+    return false;
+  }
+  if (KNOWN_BAD_REGEXES.has(source)) {
+    return false;
+  }
+  // Chrome caps each compiled regex at a small memory budget. Large counted
+  // repetitions ({32}, {20,}, ...) are what blows it, so keep them small.
+  let repetition = 0;
+  for (const match of source.matchAll(/\{(\d+)(?:,(\d*))?\}/g)) {
+    const lower = Number(match[1]);
+    const upper = match[2] ? Number(match[2]) : lower;
+    const size = Math.max(lower, upper || 0);
+    if (size >= 25) {
+      return false;
+    }
+    repetition += size;
+  }
+  if (repetition >= 40 || (source.match(/\|/g) || []).length > 12) {
     return false;
   }
   try {
@@ -1002,13 +1033,12 @@ const mergeNetworkRules = (rules) => {
       merged.get(key).domains.add(requestDomains[0]);
       continue;
     }
-    // removeparam rules with identical conditions share one removeParams list.
-    if (rule.action.redirect?.transform?.queryTransform) {
-      const key = JSON.stringify({ priority: rule.priority, type: "removeparam", condition });
-      if (!merged.has(key)) {
-        merged.set(key, { rule, params: new Set() });
-      }
-      merged.get(key).params.add(rule.action.redirect.transform.queryTransform.removeParams[0]);
+    // Chrome applies only one redirect per request, so a generic removeparam
+    // rule would shadow the others. Each one only matches URLs that carry its
+    // parameter; with several, the request is redirected once per parameter.
+    if (rule.action.redirect?.transform?.queryTransform && !condition.urlFilter && !condition.regexFilter) {
+      const [param] = rule.action.redirect.transform.queryTransform.removeParams;
+      output.push({ ...rule, condition: stableCondition({ ...condition, urlFilter: `${param}=` }) });
       continue;
     }
     output.push(rule);

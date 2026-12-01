@@ -22,62 +22,91 @@ const isValidDnrUrlFilter = (pattern) => (
 );
 
 const manifest = readJson(join(ROOT, "manifest.json"));
-const primary = readJson(join(ROOT, "rules", "network-primary.json"));
-const secondary = readJson(join(ROOT, "rules", "network-secondary.json"));
 const metadata = readJson(join(ROOT, "rules", "filter-metadata.json"));
-const generic = readJson(join(ROOT, "rules", "cosmetic", "generic.json"));
 
 assert(manifest.manifest_version === 3, "Simpl must remain a Manifest V3 extension.");
-assert(Number(manifest.minimum_chrome_version) >= 121, "Chrome 121+ is required for the safe dynamic rule quota.");
-assert(primary.length > 0 && primary.length <= 29_000, "Primary network rule count is invalid.");
-assert(secondary.length > 0 && secondary.length <= 29_000, "Secondary network rule count is invalid.");
-assert(generic.selectors.length > 0, "Generic cosmetic selectors are missing.");
+assert(Number(manifest.minimum_chrome_version) >= 121, "Chrome 121+ is required.");
+assert(metadata.formatVersion === 2, "Filter metadata is from an older compiler.");
+
+const VALID_ACTIONS = new Set(["allow", "allowAllRequests", "block", "redirect", "modifyHeaders"]);
+const resources = new Set(readdirSync(join(ROOT, "resources")));
+const rulesets = manifest.declarative_net_request?.rule_resources || [];
+assert(rulesets.length === metadata.lists.length, "Every filter list needs a static ruleset.");
+let defaultRules = 0;
+for (const list of metadata.lists) {
+  const entry = rulesets.find((ruleset) => ruleset.id === list.rulesetId);
+  assert(entry && entry.path === `rules/dnr/${list.id}.json`, `Ruleset for ${list.id} is not registered.`);
+  assert(entry.enabled === list.defaultEnabled, `Ruleset ${list.id} default state is wrong.`);
+  const rules = readJson(join(ROOT, entry.path));
+  assert(rules.length === list.networkRules, `${list.id} rule count does not match metadata.`);
+  if (list.defaultEnabled) {
+    defaultRules += rules.length;
+  }
+  const ids = new Set();
+  let regexCount = 0;
+  for (const rule of rules) {
+    assert(Number.isInteger(rule.id) && rule.id > 0 && !ids.has(rule.id), `${list.id}: bad rule ID ${rule.id}`);
+    ids.add(rule.id);
+    assert(VALID_ACTIONS.has(rule.action?.type), `${list.id}: unsafe rule action ${rule.action?.type}`);
+    const condition = rule.condition || {};
+    if (condition.urlFilter !== undefined) {
+      assert(isValidDnrUrlFilter(condition.urlFilter), `${list.id} rule ${rule.id} has an invalid URL filter.`);
+    }
+    if (condition.regexFilter) {
+      regexCount += 1;
+    }
+    assert(
+      condition.urlFilter || condition.regexFilter || condition.requestDomains || condition.initiatorDomains,
+      `${list.id} rule ${rule.id} would match every request.`
+    );
+    assert(!(condition.resourceTypes && condition.excludedResourceTypes), `${list.id} rule ${rule.id} mixes resource type lists.`);
+    if (rule.action.type === "allowAllRequests") {
+      assert(condition.resourceTypes?.every((type) => type === "main_frame" || type === "sub_frame"), `${list.id} rule ${rule.id}: allowAllRequests needs frame types.`);
+    }
+    if (rule.action.redirect?.extensionPath) {
+      const file = rule.action.redirect.extensionPath.replace(/^\/resources\//, "");
+      assert(resources.has(file), `${list.id} rule ${rule.id} redirects to missing resource ${file}.`);
+    }
+    if (condition.resourceTypes?.includes("main_frame") && rule.action.type === "block") {
+      assert(list.id === "security", `${list.id} rule ${rule.id} blocks whole pages outside the malware list.`);
+    }
+  }
+  assert(regexCount <= 1000, `${list.id} has more than 1000 regex rules.`);
+
+  const generic = readJson(join(ROOT, "rules", "cosmetic", list.id, "generic.json"));
+  assert(generic.version === 2 && Array.isArray(generic.hide), `${list.id} generic cosmetic file is invalid.`);
+  for (let index = 0; index < list.cosmetic.shards; index += 1) {
+    const shard = readJson(join(ROOT, "rules", "cosmetic", list.id, `domains-${String(index).padStart(2, "0")}.json`));
+    assert(shard.version === 2 && shard.hide && shard.exceptions && shard.procedural && shard.css, `${list.id} cosmetic shard ${index} is invalid.`);
+  }
+  const scriptletIndex = readJson(join(ROOT, "rules", "scriptlets", list.id, "index.json"));
+  for (const shard of scriptletIndex.shards) {
+    assert(readFileSync(join(ROOT, shard.file), "utf8").startsWith("(self.__simplScriptletQueue="), `${shard.file} is not a scriptlet data file.`);
+  }
+}
+assert(defaultRules < 60_000, `Default lists use ${defaultRules} rules; keep them well inside Chrome's shared pool.`);
 assert(
-  !generic.selectors.some((selector) => selector.startsWith("body *:not(a,br,button,canvas")),
+  !readJson(join(ROOT, "rules", "cosmetic", "ads", "generic.json")).hide.some((selector) => selector.startsWith("body *:not(a,br,button,canvas")),
   "A site-scoped cosmetic rule was incorrectly promoted to a generic rule."
 );
-
-const youtubePassThrough = primary.find((rule) => (
-  rule.action?.type === "allow" &&
-  rule.priority >= 100 &&
-  rule.condition?.urlFilter === "*" &&
-  rule.condition?.initiatorDomains?.includes("youtube.com")
-));
-assert(youtubePassThrough, "YouTube network pass-through rule is missing.");
-
-const ids = new Set();
-for (const rule of [...primary, ...secondary]) {
-  assert(Number.isInteger(rule.id) && rule.id > 0, `Invalid rule ID: ${rule.id}`);
-  assert(!ids.has(rule.id), `Duplicate rule ID: ${rule.id}`);
-  ids.add(rule.id);
-  assert(["allow", "block"].includes(rule.action?.type), `Unsafe rule action: ${rule.action?.type}`);
-  assert(rule.condition && typeof rule.condition === "object", `Rule ${rule.id} has no condition.`);
-  assert(isValidDnrUrlFilter(rule.condition.urlFilter), `Rule ${rule.id} has an invalid URL filter.`);
-}
-
-const cosmeticFiles = readdirSync(join(ROOT, "rules", "cosmetic"))
-  .filter((name) => /^domains-\d{2}\.json$/.test(name));
-assert(cosmeticFiles.length === 32, `Expected 32 cosmetic shards, found ${cosmeticFiles.length}.`);
-for (const name of cosmeticFiles) {
-  const shard = readJson(join(ROOT, "rules", "cosmetic", name));
-  assert(shard.version === 1, `${name} has an unsupported format.`);
-  assert(shard.rules && shard.exceptions, `${name} is incomplete.`);
-}
+assert(
+  manifest.web_accessible_resources?.some((entry) => entry.resources.includes("resources/*")),
+  "Redirect resources must be web accessible."
+);
+const cosmeticScript = manifest.content_scripts.find((entry) => entry.js?.includes("cosmetic.js"));
+assert(cosmeticScript?.all_frames && cosmeticScript.run_at === "document_start", "cosmetic.js must run in all frames at document_start.");
 
 for (const source of ["easylist", "adguard", "uassets"]) {
-  const data = metadata.sources?.[source];
-  assert(data?.commit?.length === 40, `${source} commit metadata is missing.`);
-  assert(data?.selectedNetworkRules > 0, `${source} contributed no selected network rules.`);
-  assert(data?.parsedCosmetic > 0, `${source} contributed no cosmetic selectors.`);
+  assert(metadata.sources?.[source]?.commit?.length === 40, `${source} commit metadata is missing.`);
 }
 
 const content = readFileSync(join(ROOT, "content.js"), "utf8");
-const background = readFileSync(join(ROOT, "background.js"), "utf8");
+const background = readFileSync(join(ROOT, "background.js"), "utf8") + readFileSync(join(ROOT, "adblock-background.js"), "utf8");
 const options = readFileSync(join(ROOT, "options.js"), "utf8");
 const popup = readFileSync(join(ROOT, "popup.html"), "utf8");
 const youtubePreview = readFileSync(join(ROOT, "youtube-preview.js"), "utf8");
 const youtubeMain = readFileSync(join(ROOT, "youtube-main.js"), "utf8");
-assert(background.includes("isYoutubeHostname"), "YouTube cosmetic isolation is missing.");
+assert(background.includes("isYoutubeHost"), "YouTube cosmetic isolation is missing.");
 assert(
   manifest.content_scripts.some((entry) => entry.js?.includes("youtube-preview.js")),
   "The YouTube preview content script is not registered."
@@ -162,9 +191,8 @@ for (const marker of ["SIMPL_AI_GENERATE", "userScripts.execute", "appDataFolder
 
 console.log(JSON.stringify({
   manifestVersion: manifest.version,
-  networkRules: primary.length + secondary.length,
-  genericCosmeticSelectors: generic.selectors.length,
-  cosmeticShards: cosmeticFiles.length,
+  defaultNetworkRules: defaultRules,
+  lists: Object.fromEntries(metadata.lists.map((list) => [list.id, list.networkRules])),
   sourceCommits: Object.fromEntries(
     Object.entries(metadata.sources).map(([name, data]) => [name, data.commit.slice(0, 12)])
   )

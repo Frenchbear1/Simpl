@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Simpl",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "minimum_chrome_version": "121",
-  "description": "Hide page elements, block ads with bundled community filter lists, and change any website with your own AI.",
+  "description": "Block ads, trackers and annoyances with community filter lists, hide any page element, and change any website with your own AI.",
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -93,7 +93,9 @@
       "js": [
         "cosmetic.js"
       ],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
     },
     {
       "matches": [
@@ -145,5 +147,16 @@
       },
       "description": "Open the AI website modification panel"
     }
-  }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "resources/*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ],
+      "use_dynamic_url": false
+    }
+  ]
 }
