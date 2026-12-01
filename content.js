@@ -16,11 +16,14 @@
     accent: "blue",
     collapse: true,
     hints: true,
-    logActivity: true
+    logActivity: true,
+    aiNames: true
   };
   const STYLE_ID = "dh-persisted-hidden-style";
   const YOUTUBE_AD_STYLE_ID = "simpl-youtube-ad-style";
   const UI_TAG = "dh-distraction-hider-ui";
+  const MINI_TAG = "simpl-minibar";
+  const MINI_OPEN_ATTR = "data-simpl-open";
   const LOG_LIMIT = 1000;
   const YOUTUBE_AD_SPEED = 20;
   const YOUTUBE_NATIVE_AD_SPEED = 16;
@@ -65,6 +68,11 @@
     vanishingElements: new WeakSet(),
     undoStack: [],
     rules: [],
+    pickMode: "hide",
+    miniBars: new Map(),
+    miniObserver: null,
+    miniSyncTimer: null,
+    nameCache: new WeakMap(),
     globalAdsEnabled: true,
     youtubeAdsEnabled: false,
     strictAdsEnabled: true,
@@ -328,6 +336,7 @@
       (
         element === state.uiHost ||
         element.closest?.(UI_TAG) ||
+        element.closest?.(MINI_TAG) ||
         element.closest?.("[data-dh-vanish-clone='true']")
       )
     );
@@ -644,13 +653,161 @@
       .filter((rule) => rule.enabled !== false && rule.selector)
       .map((rule) => {
         const selector = sanitizeSelector(rule.selector);
-        return selector ? `${selector} { display: none !important; }` : "";
+        if (!selector) {
+          return "";
+        }
+        // Minimized elements stay hidden by CSS (no flash on load); the small
+        // "Expand" bar in front of each one toggles the open attribute.
+        return rule.mode === "minimize"
+          ? `:is(${selector}):not([${MINI_OPEN_ATTR}]) { display: none !important; }`
+          : `${selector} { display: none !important; }`;
       })
       .filter(Boolean);
 
     const style = ensurePersistedStyle();
     style.textContent = cssRules.join("\n");
+    syncMinimizedBars();
     updateToolbar();
+  };
+
+  // ---------------------------------------------------------------- minimized elements
+
+  const minimizeRules = () =>
+    state.rules.filter((rule) => rule.enabled !== false && rule.mode === "minimize" && sanitizeSelector(rule.selector));
+
+  const MINI_STYLE = `
+    :host { all: initial; display: block; box-sizing: border-box; margin: 6px 0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    button {
+      all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%;
+      min-height: 34px; padding: 7px 12px; border: 1px dashed rgba(120, 130, 145, .55); border-radius: 10px;
+      background: rgba(120, 130, 145, .08); color: #4b5563; font-size: 13px; line-height: 1.3; cursor: pointer;
+      animation: in 200ms ease;
+    }
+    button:hover { background: rgba(56, 163, 209, .12); border-color: rgba(56, 163, 209, .7); color: #1f2937; }
+    button:focus-visible { outline: 2px solid #38a3d1; outline-offset: 2px; }
+    .chev { flex: none; width: 14px; height: 14px; transition: transform 160ms ease; }
+    :host([open]) .chev { transform: rotate(90deg); }
+    .verb { flex: none; font-weight: 700; }
+    .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .brand { flex: none; margin-left: auto; font-size: 11px; opacity: .55; }
+    @media (prefers-color-scheme: dark) {
+      button { color: #cbd5e1; background: rgba(148, 163, 184, .12); border-color: rgba(148, 163, 184, .45); }
+      button:hover { color: #f1f5f9; }
+    }
+    @keyframes in { from { opacity: 0; transform: translateY(-2px); } }
+  `;
+
+  // A rule that matches several elements (search results, feed cards) gets one
+  // bar per element, so quote each element's own heading instead of the first one's.
+  const miniLabel = (rule, target) => {
+    const shown = globalThis.SimplNames?.display(rule);
+    if (!shown) {
+      return "hidden part";
+    }
+    if (target) {
+      const own = nameElement(target).detail;
+      return own ? `${shown.name} · “${own}”` : shown.name;
+    }
+    return shown.full;
+  };
+
+  const renderMiniBar = (bar, rule, open, target) => {
+    bar.toggleAttribute("open", open);
+    const button = bar.shadowRoot.querySelector("button");
+    button.setAttribute("aria-expanded", String(open));
+    button.querySelector(".verb").textContent = open ? "Minimize" : "Expand";
+    button.querySelector(".name").textContent = miniLabel(rule, target);
+    button.title = open ? "Fold this back up (Simpl)" : "Show this part of the page (Simpl)";
+  };
+
+  const createMiniBar = (target, rule, multi) => {
+    const bar = document.createElement(MINI_TAG);
+    const shadow = bar.attachShadow({ mode: "open" });
+    shadow.innerHTML = `<style>${MINI_STYLE}</style><button type="button"><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span class="verb"></span><span class="name"></span><span class="brand">Simpl</span></button>`;
+    const record = { bar, target, ruleId: rule.id, multi };
+    shadow.querySelector("button").addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const open = !target.hasAttribute(MINI_OPEN_ATTR);
+      target.toggleAttribute(MINI_OPEN_ATTR, open);
+      const current = state.rules.find((item) => item.id === record.ruleId) || rule;
+      renderMiniBar(bar, current, open, record.multi ? target : null);
+    });
+    renderMiniBar(bar, rule, target.hasAttribute(MINI_OPEN_ATTR), multi ? target : null);
+    return record;
+  };
+
+  const removeMiniBar = (target) => {
+    const record = state.miniBars.get(target);
+    if (record) {
+      record.bar.remove();
+      state.miniBars.delete(target);
+    }
+    target.removeAttribute?.(MINI_OPEN_ATTR);
+  };
+
+  const syncMinimizedBars = () => {
+    clearTimeout(state.miniSyncTimer);
+    state.miniSyncTimer = null;
+    const rules = minimizeRules();
+    const wanted = new Map();
+
+    for (const rule of rules) {
+      const matches = selectorMatches(rule.selector);
+      for (const target of matches) {
+        if (!wanted.has(target) && !isUiElement(target) && target.parentNode) {
+          wanted.set(target, { rule, multi: matches.length > 1 });
+        }
+      }
+    }
+
+    for (const [target, record] of state.miniBars) {
+      const entry = wanted.get(target);
+      if (!entry || !target.isConnected || record.ruleId !== entry.rule.id) {
+        removeMiniBar(target);
+      }
+    }
+
+    for (const [target, { rule, multi }] of wanted) {
+      let record = state.miniBars.get(target);
+      if (!record) {
+        record = createMiniBar(target, rule, multi);
+        state.miniBars.set(target, record);
+      } else {
+        record.multi = multi;
+        renderMiniBar(record.bar, rule, target.hasAttribute(MINI_OPEN_ATTR), multi ? target : null);
+      }
+      if (target.previousSibling !== record.bar) {
+        target.before(record.bar);
+      }
+    }
+
+    watchForMinimizedElements(rules.length > 0);
+  };
+
+  // Pages that load content later (infinite feeds, SPAs) need new bars. The
+  // observer only exists while this site has minimize rules, and coalesces
+  // bursts of DOM changes into one pass at most every 400 ms.
+  const watchForMinimizedElements = (enabled) => {
+    if (!enabled) {
+      state.miniObserver?.disconnect();
+      state.miniObserver = null;
+      return;
+    }
+    if (state.miniObserver) {
+      return;
+    }
+    state.miniObserver = new MutationObserver((records) => {
+      if (state.miniSyncTimer) {
+        return;
+      }
+      const relevant = records.some((record) =>
+        [...record.addedNodes, ...record.removedNodes].some((node) => node.nodeType === 1 && node.localName !== MINI_TAG));
+      if (relevant) {
+        state.miniSyncTimer = setTimeout(syncMinimizedBars, 400);
+      }
+    });
+    state.miniObserver.observe(document.documentElement, { childList: true, subtree: true });
   };
 
   const sanitizeSelector = (selector) => {
@@ -1441,6 +1598,27 @@ ${youtubeAdSelectors.join(",\n")} {
           cursor: not-allowed;
         }
 
+        .mode-switch {
+          flex: 0 0 auto;
+          display: inline-flex;
+          padding: 2px;
+          border-radius: 999px;
+          background: rgba(15, 23, 42, 0.06);
+        }
+
+        .mode-switch button {
+          min-height: 28px;
+          padding: 0 10px;
+          color: #64748b;
+        }
+
+        .mode-switch button.on,
+        .mode-switch button.on:hover:not(:disabled) {
+          background: #fff;
+          color: #0f172a;
+          box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
+        }
+
         .drag-handle {
           flex: 0 0 auto;
           display: grid;
@@ -1519,6 +1697,10 @@ ${youtubeAdSelectors.join(",\n")} {
           <span></span><span></span><span></span><span></span><span></span><span></span>
         </button>
         <span class="status">Click an element to hide it.</span>
+        <span class="mode-switch" role="radiogroup" aria-label="What a click does">
+          <button class="mode-hide" type="button" role="radio" title="Click removes the element completely">Hide</button>
+          <button class="mode-minimize" type="button" role="radio" title="Click folds the element into a small bar you can expand (M, or Alt+click)">Minimize</button>
+        </span>
         <button class="smaller" type="button" title="Select a smaller nested element"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>Smaller</button>
         <button class="larger" type="button" title="Select a larger parent element"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Larger</button>
         <button class="reset-depth" type="button" title="Reset to the default element selection">Reset</button>
@@ -1546,6 +1728,8 @@ ${youtubeAdSelectors.join(",\n")} {
       resetButton: shadow.querySelector(".reset-depth"),
       undoButton: shadow.querySelector(".undo"),
       doneButton: shadow.querySelector(".done"),
+      modeHideButton: shadow.querySelector(".mode-hide"),
+      modeMinimizeButton: shadow.querySelector(".mode-minimize"),
       depthShortcut: shadow.querySelector(".depth-shortcut"),
       undoShortcut: shadow.querySelector(".undo-shortcut")
     };
@@ -1558,6 +1742,8 @@ ${youtubeAdSelectors.join(",\n")} {
       undoLastHide().catch(handleAsyncError);
     });
     state.ui.doneButton.addEventListener("click", () => exitPicker());
+    state.ui.modeHideButton.addEventListener("click", () => setPickMode("hide"));
+    state.ui.modeMinimizeButton.addEventListener("click", () => setPickMode("minimize"));
     state.ui.shield.addEventListener("mousemove", onShieldPointerMove);
     state.ui.shield.addEventListener("mouseover", onShieldPointerMove);
     state.ui.shield.addEventListener("click", onShieldClick);
@@ -1653,6 +1839,26 @@ ${youtubeAdSelectors.join(",\n")} {
 
     claimPickerEvent(event);
     cleanupToolbarDrag();
+  };
+
+  // Plain-English name for an element (see element-names.js), cached per element
+  // because the hover label asks for it on every pointer move.
+  const nameElement = (element, count = 1) => {
+    if (!element) {
+      return { name: "", detail: "", sample: "" };
+    }
+    const cached = state.nameCache.get(element);
+    if (cached && cached.count === count) {
+      return cached.value;
+    }
+    const value = globalThis.SimplNames?.fromElement(element, { count }) || { name: describeElement(element), detail: "", sample: "" };
+    state.nameCache.set(element, { count, value });
+    return value;
+  };
+
+  const friendlyLabel = (element) => {
+    const { name, detail } = nameElement(element);
+    return detail ? `${name} · “${detail}”` : name;
   };
 
   const describeElement = (element) => {
@@ -1816,7 +2022,7 @@ ${youtubeAdSelectors.join(",\n")} {
     ui.highlight.style.width = `${Math.max(0, rect.width)}px`;
     ui.highlight.style.height = `${Math.max(0, rect.height)}px`;
     const depth = selectedDepthLabel();
-    ui.label.textContent = depth ? `${depth} ${describeElement(element)}` : describeElement(element);
+    ui.label.textContent = depth ? `${depth} ${friendlyLabel(element)}` : friendlyLabel(element);
   };
 
   const positionShortcutLabels = () => {
@@ -1839,6 +2045,11 @@ ${youtubeAdSelectors.join(",\n")} {
     });
   };
 
+  const setPickMode = (mode) => {
+    state.pickMode = mode === "minimize" ? "minimize" : "hide";
+    updateToolbar();
+  };
+
   const updateToolbar = () => {
     if (!state.ui) {
       return;
@@ -1850,12 +2061,17 @@ ${youtubeAdSelectors.join(",\n")} {
     state.ui.largerButton.disabled = !state.hoverStack.length || state.hoverIndex >= state.hoverStack.length - 1;
     state.ui.resetButton.disabled = !state.hoverStack.length || state.hoverIndex === state.defaultHoverIndex;
     state.ui.undoButton.disabled = state.undoStack.length === 0;
+    const minimizing = state.pickMode === "minimize";
+    state.ui.modeHideButton.classList.toggle("on", !minimizing);
+    state.ui.modeHideButton.setAttribute("aria-checked", String(!minimizing));
+    state.ui.modeMinimizeButton.classList.toggle("on", minimizing);
+    state.ui.modeMinimizeButton.setAttribute("aria-checked", String(minimizing));
     const enabledRules = state.rules.filter((rule) => rule.enabled !== false).length;
     const depth = selectedDepthLabel();
     state.ui.status.textContent = state.pickerActive
       ? (depth
         ? `Level ${depth} · ${enabledRules} hidden here`
-        : `Click anything to hide it · ${enabledRules} hidden here`)
+        : `Click anything to ${minimizing ? "minimize" : "hide"} it · ${enabledRules} hidden here`)
       : "";
     positionShortcutLabels();
   };
@@ -1969,7 +2185,7 @@ ${youtubeAdSelectors.join(",\n")} {
     const element = state.hoverElement || event.target;
     if (isSelectableElement(element)) {
       try {
-        await hideElement(element);
+        await hideElement(element, event.altKey ? "minimize" : state.pickMode);
       } catch (error) {
         handleAsyncError(error);
       }
@@ -1986,7 +2202,7 @@ ${youtubeAdSelectors.join(",\n")} {
     const element = state.hoverElement || elementFromPointIgnoringPickerUi(event.clientX, event.clientY);
     if (isSelectableElement(element)) {
       try {
-        await hideElement(element);
+        await hideElement(element, event.altKey ? "minimize" : state.pickMode);
       } catch (error) {
         handleAsyncError(error);
       }
@@ -2050,8 +2266,14 @@ ${youtubeAdSelectors.join(",\n")} {
       claimPickerEvent(event);
       const element = state.hoverElement;
       if (isSelectableElement(element)) {
-        hideElement(element).catch(handleAsyncError);
+        hideElement(element, state.pickMode).catch(handleAsyncError);
       }
+      return;
+    }
+
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && String(event.key).toLowerCase() === "m") {
+      claimPickerEvent(event);
+      setPickMode(state.pickMode === "minimize" ? "hide" : "minimize");
     }
   };
 
@@ -2130,6 +2352,7 @@ ${youtubeAdSelectors.join(",\n")} {
 
     window.dispatchEvent(new CustomEvent("simpl-hide-picker-start"));
     ensureUi();
+    state.pickMode = "hide";
     state.pickerActive = true;
     await setHistoryGuard(true);
     document.documentElement.classList.add("dh-picker-active");
@@ -2160,7 +2383,7 @@ ${youtubeAdSelectors.join(",\n")} {
     return getStatus();
   };
 
-  const hideElement = async (element) => {
+  const hideElement = async (element, mode = "hide") => {
     if (!extensionContextIsValid()) {
       return;
     }
@@ -2170,6 +2393,11 @@ ${youtubeAdSelectors.join(",\n")} {
     if (!sanitizeSelector(selector)) {
       return;
     }
+    const ruleMode = mode === "minimize" ? "minimize" : "hide";
+    const matchCount = selectorMatches(selector).length || 1;
+    const picked = nameElement(target, matchCount);
+    // With several matches, one element's heading would mislabel the rest.
+    const naming = matchCount > 1 ? { ...picked, detail: "" } : picked;
 
     state.hoverElement = null;
     state.hoverStack = [];
@@ -2185,14 +2413,24 @@ ${youtubeAdSelectors.join(",\n")} {
         const existing = site.rules.find((rule) => rule.selector === selector);
         if (existing) {
           existing.enabled = true;
+          existing.mode = ruleMode;
           existing.updatedAt = nowIso();
           existing.lastUrl = location.href;
+          if (!existing.name) {
+            Object.assign(existing, { name: naming.name, detail: naming.detail, sample: naming.sample, nameSource: "auto" });
+          }
           ruleForUndo = existing;
         } else {
           ruleForUndo = {
             id: randomId(),
             selector,
             enabled: true,
+            mode: ruleMode,
+            name: naming.name,
+            detail: naming.detail,
+            sample: naming.sample,
+            nameSource: "auto",
+            matchCount,
             createdAt: nowIso(),
             updatedAt: nowIso(),
             lastUrl: location.href,
@@ -2217,9 +2455,15 @@ ${youtubeAdSelectors.join(",\n")} {
       ruleId: ruleForUndo.id,
       selector: ruleForUndo.selector,
       label: ruleForUndo.label || describeElement(target),
+      name: globalThis.SimplNames?.display(ruleForUndo).full || "",
       timestamp: nowIso()
     });
-    await recordActivity("hide", { selector: ruleForUndo.selector, ruleId: ruleForUndo.id });
+    await recordActivity(ruleMode === "minimize" ? "minimize" : "hide", {
+      selector: ruleForUndo.selector,
+      ruleId: ruleForUndo.id,
+      name: globalThis.SimplNames?.display(ruleForUndo).full || ""
+    });
+    requestAiName(ruleForUndo);
 
     if (state.pickerActive) {
       await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -2232,6 +2476,20 @@ ${youtubeAdSelectors.join(",\n")} {
       state.preferredDepth = null;
       updateHighlight();
       updateToolbar();
+    }
+  };
+
+  // Optional: if an AI provider is set up, ask it for a nicer name in the
+  // background. The service worker writes the result straight into storage, so
+  // nothing here waits on it and nothing breaks without AI.
+  const requestAiName = (rule) => {
+    if (!rule?.id || rule.nameSource === "user" || rule.nameSource === "ai" || state.uiPrefs.aiNames === false) {
+      return;
+    }
+    try {
+      chrome.runtime.sendMessage({ type: "SIMPL_AI_NAME_ELEMENTS", host: siteKey, ruleIds: [rule.id], quiet: true }).catch(() => {});
+    } catch {
+      // Extension reloaded; the settings page can still name it later.
     }
   };
 
@@ -2256,7 +2514,7 @@ ${youtubeAdSelectors.join(",\n")} {
     await updateSite(async (site) => {
       site.rules = site.rules.filter((rule) => rule.id !== action.ruleId);
     });
-    await recordActivity("undo", { selector: action.selector, ruleId: action.ruleId });
+    await recordActivity("undo", { selector: action.selector, ruleId: action.ruleId, name: action.name || "" });
     updateToolbar();
     if (state.pickerActive) {
       await new Promise((resolve) => requestAnimationFrame(resolve));

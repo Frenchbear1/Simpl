@@ -28,7 +28,7 @@ importScripts("adblock-background.js");
 
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: ["cosmetic.js", "vanish-fx.js", "content.js", "youtube-preview.js", "ai-shared.js", "ai-content.js"]
+      files: ["cosmetic.js", "vanish-fx.js", "element-names.js", "content.js", "youtube-preview.js", "ai-shared.js", "ai-content.js"]
     });
   };
 

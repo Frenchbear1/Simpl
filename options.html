@@ -128,7 +128,9 @@
 
             <div class="rule-tools">
               <button id="addRule" type="button">+ Add selector</button>
+              <button id="aiNameRules" class="ghost" type="button" hidden title="Ask your AI for clearer names">Name with AI</button>
               <span class="spacer"></span>
+              <label class="code-switch" title="Show the CSS selectors behind each name"><input id="showSelectors" type="checkbox" role="switch"><span>Show code</span></label>
               <button id="enableAll" class="ghost" type="button">Turn all on</button>
               <button id="disableAll" class="ghost" type="button">Turn all off</button>
             </div>
@@ -565,6 +567,7 @@
         <section class="panel">
           <h2>Picker</h2>
           <label class="setting"><input id="prefHints" type="checkbox" role="switch"><span><strong>Show shortcut hints</strong><small>Small labels under the picker toolbar for Shift+wheel and Ctrl+Z.</small></span></label>
+          <label class="setting"><input id="prefAiNames" type="checkbox" role="switch"><span><strong>Name hidden parts with AI</strong><small>When an AI provider is set up, it gives each new pick a clearer name. Without AI, Simpl names them from the page.</small></span></label>
           <label class="setting"><input id="prefConfirmClear" type="checkbox" role="switch"><span><strong>Ask before resetting a site</strong><small>The popup's Reset button needs a second tap.</small></span></label>
           <div class="setting-line">
             <div><strong>Keyboard shortcuts</strong><small id="shortcutList">Loading…</small></div>
@@ -734,7 +737,17 @@
     <template id="ruleTemplate">
       <div class="rule-row">
         <input class="rule-enabled" type="checkbox" role="switch" aria-label="Enabled">
-        <input class="rule-selector" type="text" spellcheck="false" aria-label="CSS selector" placeholder="CSS selector, e.g. .sidebar">
+        <div class="rule-main">
+          <div class="rule-title">
+            <input class="rule-name" type="text" spellcheck="false" maxlength="60" aria-label="Name" title="Click to rename">
+            <span class="rule-detail"></span>
+          </div>
+          <input class="rule-selector" type="text" spellcheck="false" aria-label="CSS selector" placeholder="CSS selector, e.g. .sidebar">
+        </div>
+        <select class="rule-mode" aria-label="When this shows up" title="Hide removes it completely. Minimize leaves a small bar you can click to expand.">
+          <option value="hide">Hide</option>
+          <option value="minimize">Minimize</option>
+        </select>
         <button class="save-rule" type="button">Save</button>
         <button class="delete-rule icon-only danger" type="button" title="Delete" aria-label="Delete">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>
@@ -745,6 +758,7 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
     <script src="vanish-fx.js"></script>
+    <script src="element-names.js"></script>
     <script src="options.js"></script>
     <script src="ai-shared.js"></script>
     <script src="ai-providers.js"></script>
