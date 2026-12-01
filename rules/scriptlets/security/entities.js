@@ -1,0 +1,1 @@
+(self.__simplScriptletQueue=self.__simplScriptletQueue||[]).push({"list":"security","calls":[["remove-node-text","script","sendFakeRequest"],["abort-on-property-write","CoinNebula"]],"hosts":{"dlhd.*":[0],"steamplay.*":[1]},"exceptions":{}});

@@ -24,9 +24,29 @@
   "declarative_net_request": {
     "rule_resources": [
       {
-        "id": "simpl_filters_primary",
+        "id": "simpl_ads",
         "enabled": true,
-        "path": "rules/network-primary.json"
+        "path": "rules/dnr/ads.json"
+      },
+      {
+        "id": "simpl_privacy",
+        "enabled": true,
+        "path": "rules/dnr/privacy.json"
+      },
+      {
+        "id": "simpl_security",
+        "enabled": true,
+        "path": "rules/dnr/security.json"
+      },
+      {
+        "id": "simpl_cookies",
+        "enabled": false,
+        "path": "rules/dnr/cookies.json"
+      },
+      {
+        "id": "simpl_annoyances",
+        "enabled": false,
+        "path": "rules/dnr/annoyances.json"
       }
     ]
   },
