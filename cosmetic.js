@@ -21,8 +21,11 @@
   const HIDE_ATTRIBUTE = "data-simpl-hide";
 
   let requestId = 0;
-  let injectedCss = "";
+  // Key of the stylesheet the background injected into this frame. The CSS
+  // itself stays in the background.
+  let injectedKey = "";
   let procedural = null;
+  let proceduralKey = "";
 
   // -------------------------------------------------------------------------
   // Procedural selectors
@@ -490,6 +493,7 @@
   const stopProcedural = () => {
     procedural?.observer.disconnect();
     procedural = null;
+    proceduralKey = "";
     for (const node of document.querySelectorAll(`[${HIDE_ATTRIBUTE}]`)) {
       node.removeAttribute(HIDE_ATTRIBUTE);
     }
@@ -516,18 +520,18 @@
   const clearAll = async () => {
     stopProcedural();
     removeFallbackStyle();
-    if (injectedCss) {
-      const css = injectedCss;
-      injectedCss = "";
+    if (injectedKey) {
+      const key = injectedKey;
+      injectedKey = "";
       try {
-        await chrome.runtime.sendMessage({ type: "SIMPL_REMOVE_COSMETIC_CSS", css });
+        await chrome.runtime.sendMessage({ type: "SIMPL_REMOVE_COSMETIC_CSS", key });
       } catch {}
     }
   };
 
   const applyFilters = async () => {
     const currentRequest = ++requestId;
-    const response = await chrome.runtime.sendMessage({ type: "SIMPL_GET_COSMETIC_FILTERS" });
+    const response = await chrome.runtime.sendMessage({ type: "SIMPL_GET_COSMETIC_FILTERS", current: injectedKey });
     if (currentRequest !== requestId) {
       return;
     }
@@ -536,40 +540,109 @@
       return;
     }
 
-    const previousCss = injectedCss;
     if (response.injected) {
-      injectedCss = response.css || "";
+      // The background already swapped out any previous stylesheet.
+      injectedKey = response.key || "";
       removeFallbackStyle();
     } else if (response.css) {
-      injectedCss = "";
+      const previousKey = injectedKey;
+      injectedKey = "";
       const write = () => addFallbackStyle(response.css);
       if (document.documentElement) {
         write();
       } else {
         document.addEventListener("DOMContentLoaded", write, { once: true });
       }
-    }
-    if (previousCss && previousCss !== injectedCss) {
-      chrome.runtime.sendMessage({ type: "SIMPL_REMOVE_COSMETIC_CSS", css: previousCss }).catch(() => {});
+      if (previousKey) {
+        chrome.runtime.sendMessage({ type: "SIMPL_REMOVE_COSMETIC_CSS", key: previousKey }).catch(() => {});
+      }
     }
 
-    if (response.procedural?.length) {
-      startProcedural(response.procedural, !response.injected);
-    } else {
+    const selectors = response.procedural || [];
+    const nextProceduralKey = `${response.injected ? 1 : 0}|${selectors.join("\n")}`;
+    if (!selectors.length) {
       stopProcedural();
+    } else if (!procedural || proceduralKey !== nextProceduralKey) {
+      startProcedural(selectors, !response.injected);
+      proceduralKey = nextProceduralKey;
     }
   };
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local" || !WATCHED_KEYS.some((key) => changes[key])) {
+  // -------------------------------------------------------------------------
+  // Reacting to setting changes
+  //
+  // A toggle used to make every frame of every tab rebuild its stylesheet at
+  // the same moment. Now a frame skips changes that do not affect it, and a
+  // background tab waits until it is shown again.
+
+  const topHostname = () => {
+    try {
+      const origins = location.ancestorOrigins;
+      if (origins?.length) {
+        return new URL(origins[origins.length - 1]).hostname;
+      }
+    } catch {}
+    return location.hostname;
+  };
+
+  const normalize = (host) => String(host || "").toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+  const pausedHere = (sites) => {
+    if (!Array.isArray(sites)) {
+      return false;
+    }
+    const hosts = [normalize(location.hostname), normalize(topHostname())];
+    return sites.some((site) => hosts.some((host) => host === site || host.endsWith(`.${site}`)));
+  };
+  const YOUTUBE_HOST = /(^|\.)(youtube\.com|youtube-nocookie\.com|youtubekids\.com)$/i;
+  const onYoutube = () => YOUTUBE_HOST.test(location.hostname) || YOUTUBE_HOST.test(topHostname());
+
+  const affectsThisFrame = (changes) => {
+    if (changes[FILTERS_ENABLED_KEY] || changes.simpl_filter_lists) {
+      return true;
+    }
+    if (changes.simpl_paused_sites &&
+      pausedHere(changes.simpl_paused_sites.oldValue) !== pausedHere(changes.simpl_paused_sites.newValue)) {
+      return true;
+    }
+    return Boolean(changes.simpl_youtube_ad_filters_enabled) && onYoutube();
+  };
+
+  let pending = false;
+  let refreshTimer = 0;
+  let turnOff = false;
+  const refresh = () => {
+    refreshTimer = 0;
+    if (document.hidden) {
+      pending = true;
       return;
     }
-    if (changes[FILTERS_ENABLED_KEY]?.newValue === false) {
+    pending = false;
+    if (turnOff) {
+      turnOff = false;
       requestId += 1;
       clearAll();
       return;
     }
     applyFilters().catch(clearAll);
+  };
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !WATCHED_KEYS.some((key) => changes[key]) || !affectsThisFrame(changes)) {
+      return;
+    }
+    if (changes[FILTERS_ENABLED_KEY]) {
+      turnOff = changes[FILTERS_ENABLED_KEY].newValue === false;
+    }
+    // Several keys often change together; handle them as one update.
+    if (!refreshTimer) {
+      refreshTimer = setTimeout(refresh, 50);
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (pending && !document.hidden && !refreshTimer) {
+      refreshTimer = setTimeout(refresh, 0);
+    }
   });
 
   applyFilters().catch(() => {});

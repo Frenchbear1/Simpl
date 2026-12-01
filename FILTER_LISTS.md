@@ -39,6 +39,20 @@ Each list is switched on and off as a unit (`SIMPL_SET_FILTER_LIST`).
 Not supported: HTML filtering, response header filtering, `$popup`,
 `$redirect-rule`, `$replace`, generic scriptlets and generic procedural filters.
 
+## Keeping toggles light
+
+Switching ad blocking, a list or a paused site on or off should cost well under
+a second. Two things keep it that way:
+
+- Scriptlets are registered with `persistAcrossSessions: false` and registered
+  again at each browser start (about 0.2 s). Persisting tens of thousands of
+  match patterns made every change take 10+ seconds of browser CPU.
+- Cosmetic CSS is built once per site and list combination and cached in the
+  service worker. Frames keep only a key to their stylesheet, skip changes
+  that do not affect them, and background tabs wait until they are shown.
+
+`node tools/e2e-adblock.mjs` checks that the master switch toggles quickly.
+
 On YouTube the lists stay off unless "YouTube ad filters" is turned on; Simpl's
 own ad skipping handles YouTube by default.
 

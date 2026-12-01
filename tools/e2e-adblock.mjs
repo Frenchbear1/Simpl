@@ -136,6 +136,36 @@ const main = async () => {
     const rulesets = await worker.evaluate(() => chrome.declarativeNetRequest.getEnabledRulesets());
     check("cookie ruleset enabled", rulesets.includes("simpl_cookies"), rulesets.join(","));
 
+    // Scriptlets are session-only; after a browser restart they come back.
+    const restored = await worker.evaluate(async () => {
+      const ids = (await chrome.scripting.getRegisteredContentScripts()).map((script) => script.id);
+      await chrome.scripting.unregisterContentScripts({ ids });
+      await chrome.storage.session.clear();
+      const started = performance.now();
+      await self.SimplAdblock.applySettings();
+      return {
+        scripts: (await chrome.scripting.getRegisteredContentScripts()).filter((script) => !script.persistAcrossSessions).length,
+        ms: Math.round(performance.now() - started)
+      };
+    });
+    check("scriptlets re-registered after restart", restored.scripts > 0, `${restored.scripts} scripts in ${restored.ms}ms`);
+
+    // Live toggling on an open page, without reloading it.
+    await page.goto("http://news.simpl-test.com/ads");
+    await page.waitForTimeout(800);
+    const adDisplay = () => page.evaluate(() => getComputedStyle(document.querySelector(".adsbygoogle-box")).display);
+    const toggle = (enabled) => worker.evaluate((value) => self.SimplAdblock.handleMessage({ type: "SIMPL_SET_ADBLOCK_ENABLED", enabled: value }, {}), enabled);
+    const timings = [];
+    for (const enabled of [false, true, false, true]) {
+      const started = Date.now();
+      await toggle(enabled);
+      timings.push(Date.now() - started);
+      await page.waitForTimeout(600);
+      const display = await adDisplay();
+      check(`live toggle ${enabled ? "on hides" : "off shows"} the ad`, enabled ? display === "none" : display !== "none", display);
+    }
+    check("master switch toggles quickly", Math.max(...timings) < 3000, `${timings.join("/")}ms`);
+
     // Master switch off.
     await worker.evaluate(() => self.SimplAdblock.handleMessage({ type: "SIMPL_SET_ADBLOCK_ENABLED", enabled: false }, {}));
     const off = await worker.evaluate(async () => ({

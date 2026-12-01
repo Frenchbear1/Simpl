@@ -21,8 +21,16 @@
 //   SIMPL_SET_FILTER_LIST { id, enabled }
 //   SIMPL_SET_SITE_PAUSED { host, paused }
 //   SIMPL_SET_SHOW_BLOCKED_COUNT { enabled }
-//   SIMPL_GET_COSMETIC_FILTERS                (from cosmetic.js)
-//   SIMPL_REMOVE_COSMETIC_CSS { css }         (from cosmetic.js)
+//   SIMPL_GET_COSMETIC_FILTERS { current? }   (from cosmetic.js)
+//   SIMPL_REMOVE_COSMETIC_CSS { key }         (from cosmetic.js)
+//
+// Keeping toggles light:
+// - Scriptlets are registered with persistAcrossSessions: false. Persisting
+//   tens of thousands of match patterns made every change take 10+ seconds
+//   of browser CPU; registering them once per browser session takes ~0.2 s.
+// - Cosmetic CSS is built once per site and list combination and cached. The
+//   stylesheet never travels to the page; frames refer to it by key, and a
+//   frame whose CSS did not change is left alone.
 (() => {
   "use strict";
 
@@ -33,7 +41,9 @@
     paused: "simpl_paused_sites",
     badge: "simpl_show_blocked_count",
     appliedState: "simpl_filter_applied_state",
-    status: "simpl_filter_status"
+    status: "simpl_filter_status",
+    // chrome.storage.session: what scriptlets are registered this browser session.
+    scriptlets: "simpl_scriptlets_registered"
   };
   const SETTING_KEYS = [KEYS.enabled, KEYS.youtube, KEYS.lists, KEYS.paused, KEYS.badge];
   const SCRIPTLET_ID_PREFIX = "simpl-sl-";
@@ -45,6 +55,11 @@
 
   const storageGet = (keys) => chrome.storage.local.get(keys);
   const storageSet = (value) => chrome.storage.local.set(value);
+  // Saves a setting and drops the in-memory copy of the settings.
+  const saveSetting = async (value) => {
+    await storageSet(value);
+    settingsPromise = null;
+  };
 
   const loadJson = async (path) => {
     const response = await fetch(chrome.runtime.getURL(path));
@@ -80,7 +95,18 @@
     return host.replace(/^www\./, "").replace(/\.$/, "");
   };
 
-  const getSettings = async () => {
+  let settingsPromise = null;
+  const getSettings = () => {
+    if (!settingsPromise) {
+      settingsPromise = readSettings().catch((error) => {
+        settingsPromise = null;
+        throw error;
+      });
+    }
+    return settingsPromise;
+  };
+
+  const readSettings = async () => {
     const [data, metadata] = await Promise.all([storageGet(SETTING_KEYS), getMetadata()]);
     const overrides = data[KEYS.lists] && typeof data[KEYS.lists] === "object" ? data[KEYS.lists] : {};
     const lists = metadata.lists.map((list) => ({
@@ -117,7 +143,8 @@
     if (!/^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/.test(host)) {
       return [];
     }
-    return [`*://${host}/*`, `*://*.${host}/*`];
+    // "*.example.com" also matches example.com itself.
+    return [`*://*.${host}/*`];
   };
 
   const applyRulesets = async (settings) => {
@@ -174,13 +201,34 @@
     });
   };
 
-  const applyScriptlets = async (settings) => {
-    const registered = await chrome.scripting.getRegisteredContentScripts();
-    const ours = registered.filter((script) => script.id.startsWith(SCRIPTLET_ID_PREFIX)).map((script) => script.id);
-    if (ours.length) {
-      await chrome.scripting.unregisterContentScripts({ ids: ours });
+  const sessionGet = (key) => chrome.storage.session.get(key).then((data) => data[key]).catch(() => undefined);
+  const sessionSet = (value) => chrome.storage.session.set(value).catch(() => {});
+
+  const unregisterScriptlets = async (knownIds) => {
+    let ids = knownIds;
+    if (!Array.isArray(ids)) {
+      const registered = await chrome.scripting.getRegisteredContentScripts().catch(() => []);
+      ids = registered.filter((script) => script.id.startsWith(SCRIPTLET_ID_PREFIX)).map((script) => script.id);
     }
+    if (!ids.length) {
+      return;
+    }
+    try {
+      await chrome.scripting.unregisterContentScripts({ ids });
+    } catch {
+      // Some id was already gone; fall back to what is really registered.
+      if (knownIds) {
+        await unregisterScriptlets(undefined);
+      }
+    }
+  };
+
+  const applyScriptlets = async (settings, signature) => {
+    const previous = await sessionGet(KEYS.scriptlets);
+    await unregisterScriptlets(previous?.ids);
+    await sessionSet({ [KEYS.scriptlets]: { signature: "", ids: [] } });
     if (!settings.enabled) {
+      await sessionSet({ [KEYS.scriptlets]: { signature, ids: [] } });
       return 0;
     }
     const excludeMatches = [
@@ -210,19 +258,26 @@
           runAt: "document_start",
           world: "MAIN",
           allFrames: true,
-          persistAcrossSessions: true
+          // Registered again at every browser start instead (see top).
+          persistAcrossSessions: false
         });
       });
     }
+    let ids = scripts.map((script) => script.id);
     try {
       await chrome.scripting.registerContentScripts(scripts);
     } catch {
       // One bad entry fails the whole batch; register the rest one by one.
+      ids = [];
       for (const script of scripts) {
-        await chrome.scripting.registerContentScripts([script]).catch(() => {});
+        try {
+          await chrome.scripting.registerContentScripts([script]);
+          ids.push(script.id);
+        } catch {}
       }
     }
-    return scripts.length;
+    await sessionSet({ [KEYS.scriptlets]: { signature, ids } });
+    return ids.length;
   };
 
   const applyBadge = async (settings) => {
@@ -246,20 +301,34 @@
   });
 
   let applyChain = Promise.resolve();
+  let lastBadge = null;
   const applySettings = (force = false) => {
     applyChain = applyChain.catch(() => {}).then(async () => {
       const settings = await getSettings();
       const signature = stateSignature(settings);
-      const stored = await storageGet([KEYS.appliedState]);
-      const registered = await chrome.scripting.getRegisteredContentScripts().catch(() => []);
-      const scriptletsPresent = !settings.enabled || registered.some((script) => script.id.startsWith(SCRIPTLET_ID_PREFIX));
-      await applyBadge(settings);
-      if (!force && stored[KEYS.appliedState] === signature && scriptletsPresent) {
+      const [stored, scriptlets] = await Promise.all([
+        storageGet([KEYS.appliedState, KEYS.status]),
+        sessionGet(KEYS.scriptlets)
+      ]);
+      const badge = settings.enabled && settings.badge;
+      if (force || badge !== lastBadge) {
+        lastBadge = badge;
+        await applyBadge(settings);
+      }
+      const networkCurrent = !force && stored[KEYS.appliedState] === signature;
+      // Session-only scriptlets are gone after a browser restart.
+      const scriptletsCurrent = !force && scriptlets?.signature === signature;
+      if (networkCurrent && scriptletsCurrent) {
         return;
       }
-      const failedLists = await applyRulesets(settings);
-      await applyDynamicRules(settings);
-      const scriptletScripts = await applyScriptlets(settings);
+      let failedLists = stored[KEYS.status]?.failedLists || [];
+      if (!networkCurrent) {
+        failedLists = await applyRulesets(settings);
+        await applyDynamicRules(settings);
+      }
+      const scriptletScripts = scriptletsCurrent
+        ? stored[KEYS.status]?.scriptletScripts || 0
+        : await applyScriptlets(settings, signature);
       await storageSet({
         [KEYS.appliedState]: signature,
         [KEYS.status]: { failedLists, scriptletScripts, appliedAt: Date.now() }
@@ -294,8 +363,41 @@
     return candidates;
   };
 
-  const buildCosmetic = async (hostname, settings) => {
-    const lists = settings.lists.filter((list) => list.enabled);
+  // Generic filters are the same on every site: merge them once per list
+  // combination instead of once per frame.
+  const genericCache = new Map();
+  const genericFor = (lists, perList) => {
+    const key = lists.map((list) => list.id).join(",");
+    if (!genericCache.has(key)) {
+      const hide = new Set();
+      const css = new Set();
+      const exceptions = new Set();
+      for (const { generic } of perList) {
+        generic.hide.forEach((selector) => hide.add(selector));
+        generic.css.forEach((rule) => css.add(rule));
+        generic.exceptions.forEach((value) => exceptions.add(value));
+      }
+      for (const value of exceptions) {
+        hide.delete(value);
+        css.delete(value);
+      }
+      genericCache.set(key, { hide, css, exceptions, text: cssLines(hide, css).join("\n") });
+    }
+    return genericCache.get(key);
+  };
+
+  const cssLines = (hide, css) => {
+    const lines = [];
+    for (const selector of hide) {
+      lines.push(`${selector}{display:none!important}`);
+    }
+    for (const rule of css) {
+      lines.push(rule);
+    }
+    return lines;
+  };
+
+  const buildCosmetic = async (hostname, lists) => {
     const candidates = hostnameCandidates(hostname);
     const hide = new Set();
     const css = new Set();
@@ -320,15 +422,10 @@
       }
     }
     if (flags.elemhide || flags.document) {
-      return { hide: [], css: [], procedural: [] };
+      return { css: "", procedural: [] };
     }
 
-    for (const { shardCount, shards, generic } of perList) {
-      if (!flags.generichide) {
-        generic.hide.forEach((selector) => hide.add(selector));
-        generic.css.forEach((rule) => css.add(rule));
-      }
-      generic.exceptions.forEach((value) => exceptions.add(value));
+    for (const { shardCount, shards } of perList) {
       for (const domain of candidates) {
         const shard = shards.get(fnv(domain) % shardCount);
         if (!shard) {
@@ -342,23 +439,58 @@
         (shard.exceptions[domain] || []).forEach((value) => exceptions.add(value));
       }
     }
-    for (const value of exceptions) {
+    const generic = genericFor(lists, perList);
+    for (const value of [...exceptions, ...generic.exceptions]) {
       hide.delete(value);
       css.delete(value);
       procedural.delete(value);
     }
-    return { hide: [...hide], css: [...css], procedural: [...procedural] };
+    const lines = [`[${HIDE_ATTRIBUTE}]{display:none!important}`];
+    if (!flags.generichide) {
+      // Rare: a site exception switches off one of the generic filters.
+      const hit = [...exceptions].some((value) => generic.hide.has(value) || generic.css.has(value));
+      if (hit) {
+        lines.push(...cssLines(
+          [...generic.hide].filter((value) => !exceptions.has(value)),
+          [...generic.css].filter((value) => !exceptions.has(value))
+        ));
+      } else if (generic.text) {
+        lines.push(generic.text);
+      }
+    }
+    lines.push(...cssLines(hide, css));
+    return { css: lines.join("\n"), procedural: [...procedural] };
   };
 
-  const cssText = ({ hide, css }) => {
-    const lines = [`[${HIDE_ATTRIBUTE}]{display:none!important}`];
-    for (const selector of hide) {
-      lines.push(`${selector}{display:none!important}`);
+  // Built stylesheets by key ("<bundle>|<list ids>|<hostname>"). A frame
+  // keeps only the key; the background can always rebuild the CSS from it.
+  const COSMETIC_CACHE_SIZE = 64;
+  const cosmeticCache = new Map();
+  const cosmeticKey = (settings, hostname) =>
+    `${settings.bundle}|${settings.lists.filter((list) => list.enabled).map((list) => list.id).join(",")}|${hostname}`;
+
+  const cosmeticFor = async (key) => {
+    let entry = cosmeticCache.get(key);
+    if (entry) {
+      cosmeticCache.delete(key);
+      cosmeticCache.set(key, entry);
+      return entry;
     }
-    for (const rule of css) {
-      lines.push(rule);
+    entry = (async () => {
+      const [bundle, ids, hostname] = key.split("|");
+      const metadata = await getMetadata();
+      if (bundle !== metadata.generatedAt) {
+        return null;
+      }
+      const wanted = new Set(ids ? ids.split(",") : []);
+      return buildCosmetic(hostname, metadata.lists.filter((list) => wanted.has(list.id)));
+    })();
+    cosmeticCache.set(key, entry);
+    entry.catch(() => cosmeticCache.delete(key));
+    while (cosmeticCache.size > COSMETIC_CACHE_SIZE) {
+      cosmeticCache.delete(cosmeticCache.keys().next().value);
     }
-    return lines.join("\n");
+    return entry;
   };
 
   const senderHostname = (sender) => {
@@ -369,7 +501,22 @@
     }
   };
 
-  const getCosmeticFilters = async (sender) => {
+  const frameTarget = (sender) =>
+    sender.tab?.id !== undefined && sender.frameId !== undefined
+      ? { tabId: sender.tab.id, frameIds: [sender.frameId] }
+      : null;
+
+  const removeCssByKey = async (target, key) => {
+    if (!target || typeof key !== "string" || !key) {
+      return;
+    }
+    const entry = await cosmeticFor(key).catch(() => null);
+    if (entry?.css) {
+      await chrome.scripting.removeCSS({ target, css: entry.css, origin: "USER" }).catch(() => {});
+    }
+  };
+
+  const getCosmeticFilters = async (sender, current) => {
     const hostname = senderHostname(sender);
     const settings = await getSettings();
     let topHostname = hostname;
@@ -385,31 +532,40 @@
     ) {
       return { ok: true, enabled: false };
     }
-    const filters = await buildCosmetic(hostname, settings);
-    const css = cssText(filters);
+    const key = cosmeticKey(settings, hostname);
+    const filters = await cosmeticFor(key);
+    if (!filters) {
+      return { ok: true, enabled: false };
+    }
+    const target = frameTarget(sender);
+    if (current === key && target) {
+      return { ok: true, enabled: true, injected: true, unchanged: true, key, procedural: filters.procedural };
+    }
     let injected = false;
-    if (sender.tab?.id !== undefined && sender.frameId !== undefined) {
+    if (target) {
+      const previous = typeof current === "string" && current ? await cosmeticFor(current).catch(() => null) : null;
+      if (previous?.css === filters.css) {
+        return { ok: true, enabled: true, injected: true, key, procedural: filters.procedural };
+      }
       try {
-        await chrome.scripting.insertCSS({
-          target: { tabId: sender.tab.id, frameIds: [sender.frameId] },
-          css,
-          origin: "USER"
-        });
+        await chrome.scripting.insertCSS({ target, css: filters.css, origin: "USER" });
         injected = true;
       } catch {}
+      if (injected && previous?.css) {
+        await chrome.scripting.removeCSS({ target, css: previous.css, origin: "USER" }).catch(() => {});
+      }
     }
-    return { ok: true, enabled: true, injected, css, procedural: filters.procedural };
+    return injected
+      ? { ok: true, enabled: true, injected: true, key, procedural: filters.procedural }
+      : { ok: true, enabled: true, injected: false, css: filters.css, procedural: filters.procedural };
   };
 
-  const removeCosmeticCss = async (sender, css) => {
-    if (sender.tab?.id === undefined || sender.frameId === undefined || typeof css !== "string" || !css) {
+  const removeCosmeticCss = async (sender, key) => {
+    const target = frameTarget(sender);
+    if (!target) {
       return { ok: false };
     }
-    await chrome.scripting.removeCSS({
-      target: { tabId: sender.tab.id, frameIds: [sender.frameId] },
-      css,
-      origin: "USER"
-    }).catch(() => {});
+    await removeCssByKey(target, key);
     return { ok: true };
   };
 
@@ -446,7 +602,7 @@
   };
 
   const setEnabled = async (enabled) => {
-    await storageSet({ [KEYS.enabled]: Boolean(enabled) });
+    await saveSetting({ [KEYS.enabled]: Boolean(enabled) });
     await applySettings();
     return { ok: true, enabled: Boolean(enabled) };
   };
@@ -458,7 +614,7 @@
     }
     const data = await storageGet([KEYS.lists]);
     const lists = { ...(data[KEYS.lists] || {}), [id]: Boolean(enabled) };
-    await storageSet({ [KEYS.lists]: lists });
+    await saveSetting({ [KEYS.lists]: lists });
     await applySettings();
     return getStatus();
   };
@@ -479,13 +635,13 @@
         }
       }
     }
-    await storageSet({ [KEYS.paused]: [...current].sort() });
+    await saveSetting({ [KEYS.paused]: [...current].sort() });
     await applySettings();
     return getStatus(normalized);
   };
 
   const setShowBlockedCount = async (enabled) => {
-    await storageSet({ [KEYS.badge]: Boolean(enabled) });
+    await saveSetting({ [KEYS.badge]: Boolean(enabled) });
     await applySettings();
     return getStatus();
   };
@@ -503,9 +659,9 @@
       case "SIMPL_SET_SHOW_BLOCKED_COUNT":
         return setShowBlockedCount(message.enabled);
       case "SIMPL_GET_COSMETIC_FILTERS":
-        return getCosmeticFilters(sender);
+        return getCosmeticFilters(sender, message.current);
       case "SIMPL_REMOVE_COSMETIC_CSS":
-        return removeCosmeticCss(sender, message.css);
+        return removeCosmeticCss(sender, message.key);
       default:
         return null;
     }
@@ -513,6 +669,7 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && SETTING_KEYS.some((key) => changes[key])) {
+      settingsPromise = null;
       applySettings().catch(() => {});
     }
   });
