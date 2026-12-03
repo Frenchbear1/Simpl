@@ -13,7 +13,7 @@
   // every user: they just press "Sign in with Google". Its authorized redirect
   // URIs must include https://<extension-id>.chromiumapp.org/ for the store ID
   // (and any unpacked dev ID). Client IDs are public, not secrets. See AI_FEATURES.md.
-  const GOOGLE_CLIENT_ID = "";
+  const GOOGLE_CLIENT_ID = "1094125965657-qb3g6bmqer55q35ep8tj6vcb0vffd4ht.apps.googleusercontent.com";
   const DRIVE_FILE_NAME = "simpl-sync.json";
   const DRIVE_ALARM = "simpl-ai-drive-sync";
   const CHROME_SYNC_PRESET_BUDGET = 90 * 1024;
