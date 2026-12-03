@@ -467,7 +467,6 @@
     $("setScanDetail").value = state.settings.scanDetail || "standard";
     $("setChromePresetSync").checked = state.settings.syncPresetsWithChrome !== false;
     $("setChromeHiddenSync").checked = state.settings.syncHiddenWithChrome !== false;
-    $("clientIdInput").value = state.settings.googleClientId || "";
   };
 
   bindSetting("setAutoRun", "autoRunPresets");
@@ -860,7 +859,7 @@
     $("chromeSyncText").textContent = state.settings.syncPresetsWithChrome === false
       ? "Presets are not synced through Chrome."
       : meta?.overflow
-        ? `Your presets (${Math.round(size / 1024)} KB) are too big for Chrome Sync. Connect Google Drive to sync them.`
+        ? `Your presets (${Math.round(size / 1024)} KB) are too big for Chrome Sync. Sign in with Google above to sync them.`
         : `${count} preset${count === 1 ? "" : "s"}, ${Math.round(size / 1024)} KB of ${Math.round(budget / 1024)} KB${meta?.updatedAt ? ` · synced ${formatDate(meta.updatedAt)}` : ""}.`;
 
     const hidden = await send("SIMPL_SITES_SYNC_STATUS").catch(() => null);
@@ -875,14 +874,17 @@
     const drive = status.drive || {};
     $("driveConnected").hidden = !drive.connected;
     $("driveDisconnected").hidden = Boolean(drive.connected);
-    $("driveNeedsClient").hidden = status.hasClientId;
-    $("driveAccount").textContent = drive.email ? `Connected as ${drive.email}` : "Connected";
+    $("driveConnect").disabled = !status.googleReady;
+    $("driveNotReady").hidden = Boolean(status.googleReady);
+    $("driveAccount").textContent = drive.email ? `Signed in as ${drive.email}` : "Signed in with Google";
+    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
     $("driveStatus").textContent = drive.lastSyncAt
-      ? `Last synced ${formatDate(drive.lastSyncAt)} · ${drive.presetCount ?? 0} presets · ${Math.round((drive.size || 0) / 1024)} KB. Syncs automatically every 30 minutes and after changes.`
+      ? `Last synced ${formatDate(drive.lastSyncAt)}: ${plural(drive.hiddenCount ?? 0, "hidden element")} and ${plural(drive.presetCount ?? 0, "preset")}. Syncs by itself after every change.`
       : "Not synced yet.";
-    $("driveError").hidden = !drive.lastError;
+    const needsSignIn = Boolean(drive.connected && drive.needsSignIn);
+    $("driveSignInAgain").hidden = !needsSignIn;
+    $("driveError").hidden = !drive.lastError || needsSignIn;
     $("driveError").textContent = drive.lastError ? `Last sync problem: ${drive.lastError}` : "";
-    $("redirectUrl").value = status.redirectUrl;
 
     const vault = status.vault;
     const on = state.settings.syncKeysEncrypted && vault;
@@ -903,8 +905,8 @@
     refreshSync().catch(() => {});
   });
 
-  $("driveConnect").addEventListener("click", async () => {
-    const button = $("driveConnect");
+  const signIn = async (button) => {
+    const label = button.innerHTML;
     $("driveError").hidden = true;
     try {
       const granted = await chrome.permissions.request({ permissions: ["identity"] });
@@ -912,16 +914,19 @@
       button.disabled = true;
       button.textContent = "Waiting for Google…";
       const result = await send("SIMPL_AI_DRIVE_CONNECT");
-      if (!result.ok) throw new Error(result.error || "Could not connect.");
+      if (!result.ok) throw new Error(result.error || "Could not sign in.");
     } catch (error) {
       $("driveError").hidden = false;
       $("driveError").textContent = error.message;
     } finally {
       button.disabled = false;
-      button.textContent = "Connect Google account";
+      button.innerHTML = label;
       refreshSync().catch(() => {});
     }
-  });
+  };
+
+  $("driveConnect").addEventListener("click", () => signIn($("driveConnect")));
+  $("driveReconnect").addEventListener("click", () => signIn($("driveReconnect")));
 
   $("driveSyncNow").addEventListener("click", async () => {
     const button = $("driveSyncNow");
@@ -942,30 +947,6 @@
 
   $("driveDisconnect").addEventListener("click", async () => {
     await send("SIMPL_AI_DRIVE_DISCONNECT", { deleteRemote: $("driveDeleteRemote").checked });
-    refreshSync().catch(() => {});
-  });
-
-  $("copyRedirect").addEventListener("click", () => {
-    navigator.clipboard.writeText($("redirectUrl").value).then(() => {
-      $("copyRedirect").textContent = "Copied";
-      setTimeout(() => {
-        $("copyRedirect").textContent = "Copy";
-      }, 1500);
-    }).catch(() => $("redirectUrl").select());
-  });
-
-  $("saveClientId").addEventListener("click", async () => {
-    const value = $("clientIdInput").value.trim();
-    if (value && !/\.apps\.googleusercontent\.com$/.test(value)) {
-      $("driveError").hidden = false;
-      $("driveError").textContent = "That doesn't look like a Google OAuth client ID (it should end with .apps.googleusercontent.com).";
-      return;
-    }
-    await saveSettings({ googleClientId: value });
-    $("saveClientId").textContent = "Saved";
-    setTimeout(() => {
-      $("saveClientId").textContent = "Save client ID";
-    }, 1500);
     refreshSync().catch(() => {});
   });
 

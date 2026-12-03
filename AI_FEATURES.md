@@ -40,20 +40,20 @@ AI-written JavaScript runs only through `chrome.userScripts.execute` in the page
 ## Sync
 
 * **Chrome Sync** (`chrome.storage.sync`): AI settings always. Presets too while they fit (about 90 KB, chunked into 7 KB items), newest edit wins per preset, deletions sync as tombstones.
-* **Google Drive App Data** (optional): `simpl-sync.json` in the hidden app folder holds presets, settings and the encrypted key blob. Syncs on connect, after changes, on startup and every 30 minutes.
+* **Google sync** (optional, Settings → Sync → "Sign in with Google"): `simpl-sync.json` in the hidden Drive App Data folder holds hidden elements (same compact form and tombstones as `sites-sync.js`, with names, no size limit), presets, settings and the encrypted key blob. Syncs on sign-in, after every change, on startup and every 30 minutes. Sign-in is `chrome.identity.launchWebAuthFlow` (implicit flow, works in Vivaldi/Edge/Brave, not only Chrome). Tokens last an hour and are renewed silently with `prompt=none` + `login_hint`; if Google ends the session the page shows "Sign in again".
 * **API keys** stay in `chrome.storage.local` by default. Optional encrypted sync: PBKDF2-SHA256 (310k iterations) → AES-256-GCM. Only the ciphertext and salt are synced. The passphrase is never stored.
 
 ### Google sign-in setup (one time, by the publisher)
 
-Drive sync needs an OAuth client. Until one is set, the Connect button explains this, and everything else works.
+Users never set anything up. Simpl ships one OAuth client, `GOOGLE_CLIENT_ID` in `ai-background.js`. While it is empty the button is disabled and says sign-in isn't switched on yet.
 
-1. In Google Cloud Console create a project, enable the **Google Drive API**, and configure the OAuth consent screen (scopes: `drive.appdata`, `openid`, `email`).
-2. Create an OAuth client of type **Web application** and add the redirect URI shown under Settings → Sync → Advanced. It is `https://<extension-id>.chromiumapp.org/`, so the store build and an unpacked build have different IDs.
-3. Either paste the client ID into Settings → Sync → Advanced (per browser), or set `BUILT_IN_GOOGLE_CLIENT_ID` in `ai-background.js` for everyone.
+1. Google Cloud Console project with the **Google Drive API** enabled. OAuth consent screen (Google Auth Platform → Branding/Data access) with scopes `drive.appdata`, `openid`, `email`. All three are non-sensitive, so no security review is needed. Publish the app (Audience → In production) so anyone can sign in, not just test users.
+2. One OAuth client of type **Web application**. Authorized redirect URIs: `https://<store-extension-id>.chromiumapp.org/`, plus `https://<unpacked-id>.chromiumapp.org/` for each dev copy (the unpacked ID depends on the folder path, so it changes if the folder moves). No JavaScript origins and no client secret are needed.
+3. Put the client ID in `GOOGLE_CLIENT_ID`. Client IDs are public, so this is safe to commit.
 
 ## Permissions added
 
-`sidePanel`, `alarms` and `unlimitedStorage` are required and show no install warning, so existing users are not prompted on update. `userScripts` and `identity` are optional and are only requested when the user turns on full JavaScript mode or connects Google.
+`sidePanel`, `alarms` and `unlimitedStorage` are required and show no install warning, so existing users are not prompted on update. `userScripts` and `identity` are optional and are only requested when the user turns on full JavaScript mode or signs in with Google.
 
 ## Tests
 

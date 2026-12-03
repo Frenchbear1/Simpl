@@ -24,7 +24,7 @@ Nothing is sent to an AI provider until you have added a key and made a request.
 
 **Chrome Sync.** If you are signed in to Chrome with sync on, Simpl stores your AI settings, and (unless you turn them off in Settings → Sync) your hidden elements and AI presets in Chrome Sync, so they appear on your other computers. Chrome Sync is operated by Google under the Google Privacy Policy. API keys are only synced if you turn on encrypted key sync, which encrypts them on your computer with a passphrase that is never stored or synced.
 
-**Google Drive (optional).** If you connect a Google account in Settings → Sync, Simpl stores a copy of your presets and settings in a hidden app folder in your Google Drive (the `drive.appdata` scope). Simpl cannot see any of your other Drive files. You can disconnect at any time, which deletes that copy.
+**Google sync (optional).** If you press "Sign in with Google" in Settings → Sync, Simpl stores a copy of your hidden elements, AI presets and settings (and your API keys only if you turned on encrypted key sync) in a hidden app folder in your own Google Drive (the `drive.appdata` scope), and reads your Google account's email address to show which account is signed in. Simpl cannot see any of your other Drive files, and this data goes straight between your browser and Google; it never passes through a Simpl server. You can sign out at any time and choose to delete that copy.
 
 ## What Simpl never does
 

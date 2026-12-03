@@ -438,65 +438,72 @@
       <div class="page-title">
         <div>
           <h1>Sync</h1>
-          <p>Keep your hidden elements, AI settings and presets on every computer.</p>
+          <p>Use Simpl the same way on every computer.</p>
         </div>
       </div>
-      <div class="sync-grid">
-        <section class="panel">
-          <h2>Chrome Sync</h2>
-          <p>Your AI settings (provider, model and behaviour) always follow your Chrome profile. Hidden elements and presets can too, while they fit in Chrome's small sync space.</p>
-          <label class="setting"><input role="switch" id="setChromePresetSync" type="checkbox"><span><strong>Sync presets with Chrome Sync</strong><small>Up to about 90 KB of presets. Use Google Drive below for bigger collections.</small></span></label>
-          <div class="meter"><span id="chromeMeter"></span></div>
-          <p id="chromeSyncText" class="hint"></p>
-          <label class="setting"><input role="switch" id="setChromeHiddenSync" type="checkbox"><span><strong>Sync hidden elements with Chrome Sync</strong><small>Everything you hide or minimize shows up hidden on your other computers too.</small></span></label>
-          <p id="hiddenSyncText" class="hint"></p>
-        </section>
-
-        <section class="panel">
-          <h2>Google Drive</h2>
-          <p>Optional. Stores presets and settings in a private, hidden app folder in your Google Drive, so large collections sync across computers. Simpl can't see your other Drive files.</p>
-          <div id="driveDisconnected">
-            <button id="driveConnect" class="primary" type="button">Connect Google account</button>
-            <p id="driveNeedsClient" class="note warn" hidden>Google sign-in isn't configured for this copy of Simpl yet. Add an OAuth client ID under Advanced.</p>
+      <div class="sync-stack">
+        <section class="panel google-sync">
+          <div class="google-sync-head">
+            <h2>Google sync</h2>
+            <p>Sign in once and your hidden elements, AI presets and settings stay the same on every computer where you use Simpl.</p>
           </div>
-          <div id="driveConnected" hidden>
-            <p class="connected-line"><span class="status-dot ok"></span><span id="driveAccount">Connected</span></p>
+          <div id="driveDisconnected" class="google-sync-body">
+            <button id="driveConnect" class="google-button" type="button">
+              <svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+              <span>Sign in with Google</span>
+            </button>
+            <p class="hint">Your data is kept in a private Simpl folder in your own Google Drive. Simpl can't see any of your other files.</p>
+            <p id="driveNotReady" class="note warn" hidden>Google sign-in isn't switched on in this version of Simpl yet. It's coming in an update.</p>
+          </div>
+          <div id="driveConnected" class="google-sync-body" hidden>
+            <p class="connected-line"><span class="status-dot ok"></span><span id="driveAccount">Signed in</span></p>
             <p id="driveStatus" class="hint"></p>
+            <div id="driveSignInAgain" hidden>
+              <p class="note warn">Google signed Simpl out, so syncing is paused.</p>
+              <button id="driveReconnect" class="primary" type="button">Sign in again</button>
+            </div>
             <div class="row">
               <button id="driveSyncNow" type="button">Sync now</button>
-              <button id="driveDisconnect" class="danger" type="button">Disconnect</button>
+              <button id="driveDisconnect" class="danger" type="button">Sign out</button>
             </div>
-            <label class="toggle inline small"><input id="driveDeleteRemote" type="checkbox"> Also delete Simpl's data from Drive</label>
+            <label class="toggle inline small"><input id="driveDeleteRemote" type="checkbox"> Also delete Simpl's copy from my Google Drive when I sign out</label>
           </div>
           <p id="driveError" class="note warn" hidden></p>
-          <details class="advanced">
-            <summary>Advanced: Google OAuth client</summary>
-            <p class="hint">Create an OAuth client of type <strong>Web application</strong> in Google Cloud Console, enable the Google Drive API, and add this exact redirect URI:</p>
-            <div class="input-row"><input id="redirectUrl" type="text" readonly><button id="copyRedirect" type="button">Copy</button></div>
-            <label class="field"><span>OAuth client ID</span><input id="clientIdInput" type="text" spellcheck="false" placeholder="1234567890-abc.apps.googleusercontent.com"></label>
-            <button id="saveClientId" type="button">Save client ID</button>
-          </details>
         </section>
 
-        <section class="panel">
-          <h2>API keys</h2>
-          <p>By default your AI keys never leave this computer. You can sync them encrypted with a passphrase only you know. Simpl can't recover it if you forget it.</p>
-          <div id="keySyncOff">
-            <label class="field"><span>Passphrase (8+ characters)</span><input id="passphrase" type="password" autocomplete="new-password"></label>
-            <label class="field"><span>Repeat passphrase</span><input id="passphrase2" type="password" autocomplete="new-password"></label>
-            <button id="enableKeySync" type="button">Turn on encrypted key sync</button>
+        <details class="panel sync-more">
+          <summary>More sync options</summary>
+          <div class="sync-more-body">
+            <section>
+              <h3>Chrome Sync</h3>
+              <p class="hint">Works without signing in, through your browser profile. It only has room for about 100 KB, so Google sync is better for big collections.</p>
+              <label class="setting"><input role="switch" id="setChromeHiddenSync" type="checkbox"><span><strong>Sync hidden elements with Chrome Sync</strong><small>Everything you hide or minimize shows up hidden on your other computers too.</small></span></label>
+              <p id="hiddenSyncText" class="hint"></p>
+              <label class="setting"><input role="switch" id="setChromePresetSync" type="checkbox"><span><strong>Sync presets with Chrome Sync</strong><small>Up to about 90 KB of presets.</small></span></label>
+              <div class="meter"><span id="chromeMeter"></span></div>
+              <p id="chromeSyncText" class="hint"></p>
+            </section>
+            <section>
+              <h3>AI API keys</h3>
+              <p class="hint">By default your AI keys never leave this computer. You can sync them encrypted with a passphrase only you know. Simpl can't recover it if you forget it.</p>
+              <div id="keySyncOff">
+                <label class="field"><span>Passphrase (8+ characters)</span><input id="passphrase" type="password" autocomplete="new-password"></label>
+                <label class="field"><span>Repeat passphrase</span><input id="passphrase2" type="password" autocomplete="new-password"></label>
+                <button id="enableKeySync" type="button">Turn on encrypted key sync</button>
+              </div>
+              <div id="keySyncUnlock" hidden>
+                <p class="note info">Encrypted keys from another computer are available. Enter the same passphrase to unlock them here.</p>
+                <label class="field"><span>Passphrase</span><input id="unlockPassphrase" type="password" autocomplete="current-password"></label>
+                <button id="unlockKeys" class="primary" type="button">Unlock keys</button>
+              </div>
+              <div id="keySyncOn" hidden>
+                <p class="connected-line"><span class="status-dot ok"></span>Keys sync encrypted (AES-256, passphrase never stored).</p>
+                <button id="disableKeySync" class="danger" type="button">Stop syncing keys</button>
+              </div>
+              <p id="keySyncMessage" class="result-line" hidden></p>
+            </section>
           </div>
-          <div id="keySyncUnlock" hidden>
-            <p class="note info">Encrypted keys from another computer are available. Enter the same passphrase to unlock them here.</p>
-            <label class="field"><span>Passphrase</span><input id="unlockPassphrase" type="password" autocomplete="current-password"></label>
-            <button id="unlockKeys" class="primary" type="button">Unlock keys</button>
-          </div>
-          <div id="keySyncOn" hidden>
-            <p class="connected-line"><span class="status-dot ok"></span>Keys sync encrypted (AES-256, passphrase never stored).</p>
-            <button id="disableKeySync" class="danger" type="button">Stop syncing keys</button>
-          </div>
-          <p id="keySyncMessage" class="result-line" hidden></p>
-        </section>
+        </details>
       </div>
     </section>
 

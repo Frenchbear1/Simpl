@@ -9,9 +9,11 @@
   const Crypto = self.SimplAICrypto;
   const { KEYS } = AI;
 
-  // Google OAuth client for Drive App Data sync. Leave empty to require each
-  // user to paste one under Settings → AI → Sync. See AI_FEATURES.md.
-  const BUILT_IN_GOOGLE_CLIENT_ID = "";
+  // Simpl's own Google OAuth client (type "Web application"). One client serves
+  // every user: they just press "Sign in with Google". Its authorized redirect
+  // URIs must include https://<extension-id>.chromiumapp.org/ for the store ID
+  // (and any unpacked dev ID). Client IDs are public, not secrets. See AI_FEATURES.md.
+  const GOOGLE_CLIENT_ID = "";
   const DRIVE_FILE_NAME = "simpl-sync.json";
   const DRIVE_ALARM = "simpl-ai-drive-sync";
   const CHROME_SYNC_PRESET_BUDGET = 90 * 1024;
@@ -663,38 +665,55 @@ Rules:
     return next;
   };
 
-  const googleClientId = async () => (await getSettings()).googleClientId || BUILT_IN_GOOGLE_CLIENT_ID;
+  const SIGN_IN_AGAIN = "Google signed Simpl out. Press \"Sign in again\" on the Sync page.";
 
   const getGoogleToken = async (interactive) => {
     const cached = (await chrome.storage.session.get("simpl_ai_google_token")).simpl_ai_google_token;
     if (cached?.token && cached.expiresAt > Date.now() + 60000) return cached.token;
     if (!chrome.identity?.launchWebAuthFlow) {
-      throw new Error("Allow Simpl to use your Google account first (Settings → AI → Sync).");
+      throw new Error("Press \"Sign in with Google\" on the Sync page and allow Simpl to open Google sign-in.");
     }
-    const clientId = await googleClientId();
-    if (!clientId) {
-      throw new Error("Google sign-in needs an OAuth client ID. Add one under Settings → AI → Sync → Advanced.");
+    if (!GOOGLE_CLIENT_ID) {
+      throw new Error("Google sign-in isn't switched on in this version of Simpl yet.");
     }
+    const { email } = await getDriveState();
     const params = new URLSearchParams({
-      client_id: clientId,
+      client_id: GOOGLE_CLIENT_ID,
       response_type: "token",
       redirect_uri: chrome.identity.getRedirectURL(),
       scope: "https://www.googleapis.com/auth/drive.appdata openid email",
       include_granted_scopes: "true",
       prompt: interactive ? "select_account" : "none"
     });
+    // Silent renewals ask for the same account the user picked.
+    if (!interactive && email) params.set("login_hint", email);
     let responseUrl;
     try {
       responseUrl = await chrome.identity.launchWebAuthFlow({
         url: `https://accounts.google.com/o/oauth2/v2/auth?${params}`,
-        interactive
+        interactive,
+        // Google's prompt=none page redirects with script after it loads, so a
+        // silent renewal has to wait for that instead of stopping at first load.
+        abortOnLoadForNonInteractive: false,
+        timeoutMsForNonInteractive: 15000
       });
     } catch (error) {
-      throw new Error(interactive ? `Google sign-in did not finish (${error?.message || "cancelled"}).` : "Google sign-in expired. Reconnect Google Drive in Simpl settings.");
+      if (!interactive) {
+        await setDriveState({ needsSignIn: true });
+        throw new Error(SIGN_IN_AGAIN);
+      }
+      throw new Error(`Google sign-in did not finish (${error?.message || "closed"}).`);
     }
     const hash = new URLSearchParams(new URL(responseUrl).hash.slice(1));
     const token = hash.get("access_token");
-    if (!token) throw new Error(hash.get("error") || "Google did not return an access token.");
+    if (!token) {
+      const reason = hash.get("error") || new URL(responseUrl).searchParams.get("error") || "";
+      if (!interactive) {
+        await setDriveState({ needsSignIn: true });
+        throw new Error(SIGN_IN_AGAIN);
+      }
+      throw new Error(reason === "access_denied" ? "Google sign-in was cancelled." : `Google did not sign you in${reason ? ` (${reason})` : ""}.`);
+    }
     const expiresAt = Date.now() + Number(hash.get("expires_in") || 3600) * 1000;
     await chrome.storage.session.set({ simpl_ai_google_token: { token, expiresAt } });
     return token;
@@ -704,7 +723,8 @@ Rules:
     const response = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.headers || {}) } });
     if (response.status === 401) {
       await chrome.storage.session.remove("simpl_ai_google_token");
-      throw new Error("Google sign-in expired. Reconnect Google Drive in Simpl settings.");
+      await setDriveState({ needsSignIn: true });
+      throw new Error(SIGN_IN_AGAIN);
     }
     if (!response.ok) {
       throw new Error(`Google Drive error ${response.status}: ${(await response.text()).slice(0, 200)}`);
@@ -769,10 +789,11 @@ Rules:
           }
         }
         if (remote?.presets) await mergeIntoLocal(remote.presets);
+        const Sites = self.SimplSitesSync;
+        if (remote?.sites && Sites?.applyRemote) await Sites.applyRemote(remote.sites).catch(() => {});
         const settings = await getSettings();
         if (remote?.settings && Date.parse(remote.settings.updatedAt || 0) > Date.parse(settings.updatedAt || 0)) {
           const incoming = { ...remote.settings };
-          delete incoming.googleClientId;
           applyingRemote = true;
           try {
             await sync.set({ [KEYS.settings]: { ...settings, ...incoming } });
@@ -795,10 +816,12 @@ Rules:
           version: 1,
           updatedAt: AI.nowIso(),
           presets,
-          settings: { ...(await getSettings()), googleClientId: "" },
-          encryptedKeys: (await sync.get(KEYS.encryptedKeys))[KEYS.encryptedKeys] || null
+          settings: await getSettings(),
+          encryptedKeys: (await sync.get(KEYS.encryptedKeys))[KEYS.encryptedKeys] || null,
+          sites: Sites?.exportData ? await Sites.exportData() : undefined
         };
         const changed = !remote || !AI.presetMapsEqual(remote.presets || {}, presets) ||
+          JSON.stringify(remote.sites || null) !== JSON.stringify(content.sites || null) ||
           JSON.stringify(remote.encryptedKeys || null) !== JSON.stringify(content.encryptedKeys) ||
           (remote.settings?.updatedAt || "") !== (content.settings.updatedAt || "");
         let fileId = file?.id || "";
@@ -813,7 +836,8 @@ Rules:
           }
         }
         await chrome.alarms.create(DRIVE_ALARM, { periodInMinutes: 30 });
-        const next = await setDriveState({ connected: true, fileId, email, lastSyncAt: AI.nowIso(), lastError: "", presetCount: AI.livePresets(presets).length, size: JSON.stringify(content).length });
+        const ruleCount = Object.values(content.sites?.sites || {}).reduce((n, rows) => n + (Array.isArray(rows) ? rows.length : 0), 0);
+        const next = await setDriveState({ connected: true, needsSignIn: false, fileId, email, lastSyncAt: AI.nowIso(), lastError: "", presetCount: AI.livePresets(presets).length, hiddenCount: ruleCount, size: JSON.stringify(content).length });
         return { ok: true, uploaded: changed, state: next };
       } catch (error) {
         await setDriveState({ lastError: error.message, lastErrorAt: AI.nowIso() });
@@ -879,6 +903,9 @@ Rules:
       scheduleKeyPush();
     }
     if (area === "sync" && changes[KEYS.settings] && !applyingRemote) {
+      scheduleDriveSync();
+    }
+    if (area === "local" && changes.dh_sites && !self.SimplSitesSync?.isApplying?.()) {
       scheduleDriveSync();
     }
     if (area === "sync" && changes[KEYS.presetChunkMeta]) {
@@ -1039,9 +1066,7 @@ Rules:
         chromeBytes: bytesInUse,
         chromeQuota: sync.QUOTA_BYTES || 102400,
         drive: await getDriveState(),
-        redirectUrl: chrome.identity?.getRedirectURL?.() || `https://${chrome.runtime.id}.chromiumapp.org/`,
-        hasClientId: Boolean(await googleClientId()),
-        builtInClientId: Boolean(BUILT_IN_GOOGLE_CLIENT_ID),
+        googleReady: Boolean(GOOGLE_CLIENT_ID),
         encryptedKeys: Boolean((await sync.get(KEYS.encryptedKeys))[KEYS.encryptedKeys]),
         vault: Boolean(await getVault())
       };

@@ -50,7 +50,6 @@
     syncPresetsWithChrome: true,
     syncHiddenWithChrome: true,
     syncKeysEncrypted: false,
-    googleClientId: "",
     updatedAt: ""
   });
 

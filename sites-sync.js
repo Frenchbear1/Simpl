@@ -344,5 +344,23 @@
     return null;
   };
 
-  self.SimplSitesSync = { handleMessage, syncNow, mergeSites, compactSites, chunkText };
+  // Google sync (Drive) carries the same compact form, with names and no size
+  // limit. These let ai-background.js read and merge it.
+  const exportData = async () => {
+    const current = (await local.get(STORE_KEY))[STORE_KEY] || {};
+    return { v: 1, sites: compactSites(current, { withNames: true }), dead: await getTombstones() };
+  };
+
+  const applyRemote = async (data) => {
+    if (!data || typeof data !== "object") return false;
+    const current = (await local.get(STORE_KEY))[STORE_KEY] || {};
+    const { sites, dead } = mergeSites(current, data, await getTombstones());
+    await local.set({ [TOMBSTONES_KEY]: dead });
+    if (sameSites(current, sites)) return false;
+    await writeLocal(sites);
+    schedulePush(); // pass Drive's changes on to Chrome Sync too
+    return true;
+  };
+
+  self.SimplSitesSync = { handleMessage, syncNow, mergeSites, compactSites, chunkText, exportData, applyRemote, isApplying: () => applyingRemote };
 })();

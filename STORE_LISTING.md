@@ -64,9 +64,9 @@ Copy-paste text for the Simpl listing in the developer dashboard. Keep it in ste
 | activeTab | Acts on the current tab from the toolbar popup and keyboard shortcuts. |
 | contextMenus | Adds "Hide this element", "Minimize this element" and "Change this with AI" to the right-click menu. |
 | sidePanel | Shows the AI Modify panel. |
-| alarms | Schedules the optional Google Drive sync. |
+| alarms | Schedules the optional Google sync (every 30 minutes). |
 | userScripts (optional) | Runs JavaScript that is part of a change the user asked for and reviewed, only after the user enables "Allow user scripts". |
-| identity (optional) | Signs in to Google only if the user connects Google Drive sync. |
+| identity (optional) | Opens Google sign-in only when the user presses "Sign in with Google" to sync their settings through a private app folder in their own Google Drive. |
 
 **Remote code:** No. All extension code ships in the package. JavaScript written for a user's own requested page change runs only through the chrome.userScripts API after the user enables it.
 

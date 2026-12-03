@@ -33,3 +33,4 @@ jobs:
           node tools/e2e-ai.mjs
           node tools/e2e-names.mjs
           node tools/e2e-menu-sync.mjs
+          node tools/e2e-google-sync.mjs

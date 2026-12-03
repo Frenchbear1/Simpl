@@ -2189,11 +2189,109 @@ kbd {
 }
 
 /* Sync */
-.sync-grid {
+.sync-stack {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 16px;
-  align-items: start;
+  max-width: 720px;
+}
+
+.google-sync {
+  gap: 16px;
+  padding: 24px;
+}
+
+.google-sync-head h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
+}
+
+.google-sync-head p {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.google-sync-body {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+
+.google-sync-body .hint,
+.google-sync-body .note {
+  margin: 0;
+}
+
+/* Follows Google's sign-in button branding: white pill, gray outline, G mark. */
+button.google-button {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 42px;
+  padding: 0 18px 0 14px;
+  border: 1px solid #747775;
+  border-radius: 999px;
+  background: #fff;
+  color: #1f1f1f;
+  font: 600 14px/1 "Roboto", system-ui, sans-serif;
+  cursor: pointer;
+}
+
+button.google-button:hover:not(:disabled) {
+  background: #f6f8fc;
+  box-shadow: 0 1px 3px rgb(60 64 67 / 0.2);
+}
+
+button.google-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+:root[data-theme="dark"] button.google-button {
+  border-color: #8e918f;
+  background: #131314;
+  color: #e3e3e3;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) button.google-button {
+    border-color: #8e918f;
+    background: #131314;
+    color: #e3e3e3;
+  }
+}
+
+.sync-more {
+  display: block;
+  padding: 0;
+}
+
+.sync-more > summary {
+  padding: 16px 20px;
+  color: var(--ink-2);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.sync-more-body {
+  display: grid;
+  gap: 24px;
+  padding: 0 20px 20px;
+}
+
+.sync-more-body section {
+  display: grid;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.sync-more-body h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.sync-more-body .hint {
+  margin: 0;
 }
 
 .meter {
