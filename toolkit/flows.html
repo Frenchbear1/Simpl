@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Flows – Simpl</title>
+    <script src="../ui-theme.js"></script>
+    <link rel="stylesheet" href="page.css">
+    <style>
+      .wrap { max-width: 1120px; }
+      .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; align-items: start; }
+      @media (max-width: 820px) { .layout { grid-template-columns: 1fr; } }
+      .side { position: sticky; top: 14px; padding: 12px; }
+      .side input[type=search] { width: 100%; margin-bottom: 8px; }
+      .flow-item { display: grid; gap: 1px; width: 100%; text-align: left; padding: 9px 11px; border-radius: 11px; border: 1px solid transparent; background: transparent; justify-content: stretch; min-height: 0; font-weight: 500; }
+      .flow-item strong { font-size: 13.5px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .flow-item small { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .flow-item.on { background: var(--accent-soft); border-color: var(--accent); }
+      .detail-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+      .detail-head input.name { flex: 1; min-width: 220px; font-size: 17px; font-weight: 700; background: transparent; border-color: transparent; padding-left: 4px; }
+      .detail-head input.name:hover, .detail-head input.name:focus { border-color: var(--line); background: var(--surface-2); }
+      .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 12px; }
+      .settings label.field { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+      .settings input[type=url] { width: 100%; }
+      .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; counter-reset: step; }
+      .step { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+      .step::before { counter-increment: step; content: counter(step); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-strong); font-weight: 700; font-size: 12px; }
+      .step.t-navigate::before { content: "↗"; }
+      .step .what { font-weight: 600; }
+      .step .sub { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+      .step .edit { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+      .step .edit input[type=text], .step .edit input[type=number] { min-width: 200px; flex: 1; }
+      .step .ops { display: flex; gap: 2px; }
+      .step .ops button { width: 30px; min-height: 30px; padding: 0; border-color: transparent; }
+      .info { display: none; }
+      .show-info .info { display: block; }
+      .undo { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #0f172a; color: #fff; border-radius: 999px; padding: 6px 6px 6px 16px; display: flex; gap: 10px; align-items: center; box-shadow: 0 10px 30px rgba(2,6,23,.3); }
+      .undo button { background: #fff; color: #0f172a; border: 0; min-height: 30px; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <img src="../icons/icon-48.png" alt="" width="36" height="36">
+        <div class="titles">
+          <h1>Flows</h1>
+          <p>Recorded routines you can replay with one click or automatically. Open Simpl → Tools → Flows on any site to record one.</p>
+        </div>
+        <button id="importBtn" type="button">Import</button>
+        <button id="exportAll" type="button">Export all</button>
+        <input id="importFile" type="file" accept="application/json,.json" hidden>
+      </header>
+      <div class="layout">
+        <aside class="card side">
+          <input id="search" type="search" placeholder="Search flows, sites, steps">
+          <div id="flowList"></div>
+        </aside>
+        <main id="detail"></main>
+      </div>
+    </div>
+    <div id="undo" class="undo" hidden><span id="undoText"></span><button id="undoBtn" type="button">Undo</button></div>
+    <script src="flows-library.js"></script>
+  </body>
+</html>

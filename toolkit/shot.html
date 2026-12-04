@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Screenshot – Simpl</title>
+    <script src="../ui-theme.js"></script>
+    <link rel="stylesheet" href="page.css">
+    <style>
+      .wrap { max-width: 1400px; }
+      .stage { display: grid; place-items: center; padding: 16px; background: repeating-conic-gradient(var(--hover) 0% 25%, transparent 0% 50%) 50% / 20px 20px; border-radius: 14px; border: 1px solid var(--line); min-height: 200px; }
+      .stage img { max-width: 100%; height: auto; box-shadow: 0 10px 40px rgba(15,23,42,.25); border-radius: 4px; }
+      .stage img.fit { max-height: 74vh; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <img src="../icons/icon-48.png" alt="" width="36" height="36">
+        <div class="titles">
+          <h1 id="heading">Taking the screenshot…</h1>
+          <p id="sub"></p>
+        </div>
+        <label class="check small"><input id="fit" type="checkbox" checked> Fit to window</label>
+        <button id="copy" type="button" disabled>Copy</button>
+        <button id="jpg" type="button" disabled>Save JPG</button>
+        <button id="png" class="primary" type="button" disabled>Save PNG</button>
+      </header>
+      <div id="error" class="notice bad" hidden></div>
+      <div class="stage"><img id="img" class="fit" alt="Screenshot"></div>
+    </div>
+    <script src="shot.js"></script>
+  </body>
+</html>

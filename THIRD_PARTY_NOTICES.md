@@ -38,3 +38,10 @@ faithfully and safely by its Manifest V3 filtering engine.
 Simpl's scriptlet engine (`scriptlets.js`) and the stand-in files in
 `resources/` are Simpl's own implementations of the behaviour these filter
 lists expect; they contain no code from uBlock Origin or AdGuard.
+
+## pdf-lib
+
+`toolkit/lib/pdf-lib.min.js` is pdf-lib (https://github.com/Hopding/pdf-lib),
+copyright Andrew Dillon, used under the MIT License. The license text is
+included at `licenses/pdf-lib-MIT.txt`. Simpl's Links to PDF and Save page as
+PDF tools use it to merge pages into one file.

@@ -42,6 +42,13 @@ Copy-paste text for the Simpl listing in the developer dashboard. Keep it in ste
 > • Set your default speed, quality and caption style
 > • Skips and speeds through YouTube ads
 >
+> 20+ BUILT-IN TOOLS
+> • Links to PDF: click one link and every link like it is picked (or describe them to your AI), then get one merged PDF with a clickable contents page
+> • YouTube transcripts: search, jump to any line, and download as text, SRT, VTT, Markdown or JSON, even for a whole playlist
+> • Flows: record what you do on a site and replay it with one click, or have it run by itself
+> • A true-to-scale on-screen ruler, screenshots (full page, area or element), color picker, style inspector, QR codes
+> • Save pages as PDF or Markdown, grab every image, export tables to CSV, export cookies.txt, video speed control, and more
+>
 > PRIVATE BY DESIGN
 > • No account, no analytics, no tracking
 > • Simpl has no servers. Your settings stay in your browser, and page content only goes to the AI provider you choose, when you ask
@@ -57,15 +64,17 @@ Copy-paste text for the Simpl listing in the developer dashboard. Keep it in ste
 
 | Permission | Why |
 | --- | --- |
-| Host permissions (all sites) | Ad blocking, element hiding and saved AI changes must run on whatever site the user visits. |
+| Host permissions (all sites) | Ad blocking, element hiding, saved AI changes and the user's tools (screenshots, ruler, Flows) must work on whatever site the user visits. |
 | declarativeNetRequest | Blocks ad, tracker and malware requests using the bundled filter lists. |
 | scripting | Applies cosmetic filters, hidden elements and AI changes in pages already open, and reads the page structure for AI Modify when the user asks. |
 | storage, unlimitedStorage | Stores hidden elements, settings, presets and the bundled filter data locally. |
 | activeTab | Acts on the current tab from the toolbar popup and keyboard shortcuts. |
-| contextMenus | Adds "Hide this element", "Minimize this element" and "Change this with AI" to the right-click menu. |
+| contextMenus | Adds "Hide this element", "Minimize this element", "Change this with AI" and a Tools submenu to the right-click menu. |
 | sidePanel | Shows the AI Modify panel. |
 | alarms | Schedules the optional Google sync (every 30 minutes). |
 | userScripts (optional) | Runs JavaScript that is part of a change the user asked for and reviewed, only after the user enables "Allow user scripts". |
+| cookies | The cookies.txt tool exports the current site's cookies to a file on the user's computer when they ask. Cookies are shown on an extension page and never sent anywhere. |
+| debugger (optional) | Asked for only when the user first uses Links to PDF or Save page as PDF, to print pages to PDF with Chrome's built-in printer. |
 | identity (optional) | Opens Google sign-in only when the user presses "Sign in with Google" to sync their settings through a private app folder in their own Google Drive. |
 
 **Remote code:** No. All extension code ships in the package. JavaScript written for a user's own requested page change runs only through the chrome.userScripts API after the user enables it.

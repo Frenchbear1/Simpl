@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Simpl",
-  "version": "1.24.0",
+  "version": "1.25.0",
   "minimum_chrome_version": "121",
-  "description": "Block ads, trackers and annoyances with community filter lists, hide any page element, and change any website with your own AI.",
+  "description": "Block ads and annoyances, hide any page element, change any website with your own AI, and use 20+ built-in tools.",
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -12,15 +12,16 @@
     "declarativeNetRequest",
     "contextMenus",
     "sidePanel",
-    "alarms"
+    "alarms",
+    "cookies"
   ],
   "optional_permissions": [
     "userScripts",
-    "identity"
+    "identity",
+    "debugger"
   ],
   "host_permissions": [
-    "http://*/*",
-    "https://*/*"
+    "<all_urls>"
   ],
   "declarative_net_request": {
     "rule_resources": [
@@ -149,6 +150,18 @@
         "mac": "Alt+Shift+M"
       },
       "description": "Open the AI website modification panel"
+    },
+    "tool-ruler": {
+      "description": "Open the ruler"
+    },
+    "tool-shot": {
+      "description": "Take a screenshot"
+    },
+    "tool-color": {
+      "description": "Pick a color"
+    },
+    "tool-flows": {
+      "description": "Open Flows (record and replay)"
     }
   },
   "web_accessible_resources": [

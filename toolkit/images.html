@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Images – Simpl</title>
+    <script src="../ui-theme.js"></script>
+    <link rel="stylesheet" href="page.css">
+    <style>
+      .wrap { max-width: 1400px; }
+      .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 10px 0; }
+      .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+      .tile { position: relative; border: 2px solid transparent; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); overflow: hidden; cursor: pointer; }
+      .tile.on { border-color: var(--accent); }
+      .thumb { height: 160px; display: grid; place-items: center; background: repeating-conic-gradient(var(--hover) 0% 25%, transparent 0% 50%) 50% / 16px 16px; }
+      .thumb img { max-width: 100%; max-height: 160px; object-fit: contain; }
+      .cap { padding: 8px 10px; font-size: 12px; }
+      .cap b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .cap span { color: var(--muted); }
+      .tick { position: absolute; top: 8px; left: 8px; width: 22px; height: 22px; accent-color: var(--accent); }
+      .open { position: absolute; top: 6px; right: 6px; min-height: 28px; padding: 0 10px; font-size: 12px; opacity: 0; transition: opacity .15s; }
+      .tile:hover .open { opacity: 1; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <img src="../icons/icon-48.png" alt="" width="36" height="36">
+        <div class="titles">
+          <h1>Images</h1>
+          <p id="sub"></p>
+        </div>
+      </header>
+      <div class="toolbar">
+        <label class="small muted">Smallest size
+          <select id="minSize">
+            <option value="0">Any size</option>
+            <option value="50">50 px+</option>
+            <option value="100" selected>100 px+</option>
+            <option value="300">300 px+</option>
+            <option value="800">800 px+</option>
+          </select>
+        </label>
+        <label class="small muted">Type
+          <select id="type"><option value="">All</option></select>
+        </label>
+        <input id="q" type="search" placeholder="Filter by name or alt text">
+        <span class="grow"></span>
+        <button id="all" type="button">Select all</button>
+        <button id="none" type="button">Clear</button>
+        <button id="zip" type="button" disabled>Download as ZIP</button>
+        <button id="dl" class="primary" type="button" disabled>Download</button>
+      </div>
+      <p id="status" class="small muted" style="margin-bottom:10px"></p>
+      <div id="gallery" class="gallery"></div>
+    </div>
+    <script src="images.js"></script>
+  </body>
+</html>

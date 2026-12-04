@@ -1078,9 +1078,25 @@ Rules:
     }
   };
 
+  // Used by Simpl's tools (toolkit/tools-background.js), e.g. "pick the links I describe".
+  const toolComplete = async ({ system, user, maxTokens = 2000 }) => {
+    const { providerId, config } = await getActiveConfig();
+    const { text } = await Providers.complete(providerId, config, { system, user, json: true, maxTokens });
+    return AI.extractJson(text);
+  };
+
   self.SimplAIBackground = Object.freeze({
     handles: (type) => Object.prototype.hasOwnProperty.call(handlers, type),
-    saveSettings
+    saveSettings,
+    toolComplete,
+    hasAi: async () => {
+      try {
+        await getActiveConfig();
+        return true;
+      } catch {
+        return false;
+      }
+    }
   });
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

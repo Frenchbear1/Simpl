@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Making your PDF – Simpl</title>
+    <script src="../ui-theme.js"></script>
+    <link rel="stylesheet" href="page.css">
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <img src="../icons/icon-48.png" alt="" width="36" height="36">
+        <div class="titles">
+          <h1 id="title">Links to PDF</h1>
+          <p id="source"></p>
+        </div>
+        <div class="row">
+          <button id="slower" type="button" title="Fewer pages at once">−</button>
+          <span class="small muted"><b id="nParallel">4</b> at once</span>
+          <button id="faster" type="button" title="More pages at once">+</button>
+        </div>
+      </header>
+
+      <section id="permission" class="card" hidden>
+        <h2>One more permission</h2>
+        <p class="muted">To save pages as PDF, Simpl prints them with Chrome's built-in PDF printer. Chrome asks you once to allow this. While it runs, Chrome shows a “started debugging this browser” bar; it goes away when the PDF is done.</p>
+        <div class="row" style="margin-top:12px"><button id="allow" class="primary" type="button">Allow and start</button></div>
+      </section>
+
+      <section class="card" id="progressCard">
+        <div class="row">
+          <strong id="status" class="grow">Getting ready…</strong>
+          <button id="stop" type="button">Stop and save what's done</button>
+          <button id="cancel" type="button" class="danger">Cancel</button>
+          <a id="download" class="btn primary" hidden>Download again</a>
+        </div>
+        <div class="progress"><span id="bar"></span></div>
+        <div class="stats">
+          <span><b id="nDone">0</b> of <b id="nTotal">0</b> pages saved</span>
+          <span><b id="nFailed">0</b> failed</span>
+          <span>Time <b id="elapsed">0:00</b></span>
+        </div>
+      </section>
+
+      <ul id="list" class="list"></ul>
+    </div>
+    <script src="lib/pdf-lib.min.js"></script>
+    <script src="pdf.js"></script>
+  </body>
+</html>

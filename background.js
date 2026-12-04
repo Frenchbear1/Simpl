@@ -4,6 +4,8 @@ importScripts("ai-shared.js", "ai-providers.js", "ai-crypto.js", "ai-background.
 importScripts("adblock-background.js");
 // Hidden elements follow the user's Chrome profile through Chrome Sync.
 importScripts("sites-sync.js");
+// Tools (Links to PDF, Flows, ruler, screenshots, transcripts…) live in toolkit/.
+importScripts("toolkit/catalog.js", "toolkit/tools-background.js");
 
 (() => {
   "use strict";
@@ -122,11 +124,19 @@ importScripts("sites-sync.js");
         { id: "simpl-hide", title: "Hide this element" },
         { id: "simpl-minimize", title: "Minimize this element" },
         { id: "simpl-sep", type: "separator" },
-        { id: "simpl-ai", title: "Change this with AI…" }
+        { id: "simpl-ai", title: "Change this with AI…" },
+        { id: "simpl-sep2", type: "separator" },
+        { id: "simpl-tools", title: "Tools" }
       ];
       for (const item of items) {
         chrome.contextMenus.create({ ...item, contexts: MENU_CONTEXTS, documentUrlPatterns: MENU_PATTERNS }, () => void chrome.runtime.lastError);
       }
+      for (const id of ["ruler", "shot", "color", "pdf", "markdown", "inspect", "video", "qr"]) {
+        const tool = self.SimplToolCatalog?.byId[id];
+        if (!tool) continue;
+        chrome.contextMenus.create({ id: `simpl-tool-${id}`, parentId: "simpl-tools", title: tool.name, contexts: MENU_CONTEXTS, documentUrlPatterns: MENU_PATTERNS }, () => void chrome.runtime.lastError);
+      }
+      chrome.contextMenus.create({ id: "simpl-tool-transcript", parentId: "simpl-tools", title: "YouTube transcript", contexts: MENU_CONTEXTS, documentUrlPatterns: ["https://*.youtube.com/*"] }, () => void chrome.runtime.lastError);
     });
   };
 
@@ -142,6 +152,10 @@ importScripts("sites-sync.js");
 
   chrome.contextMenus?.onClicked.addListener((info, tab) => {
     if (!tab?.id || !editableUrl(tab.url)) return;
+    if (typeof info.menuItemId === "string" && info.menuItemId.startsWith("simpl-tool-")) {
+      self.SimplToolsBackground?.runTool(info.menuItemId.slice("simpl-tool-".length), tab).catch(() => {});
+      return;
+    }
     if (info.menuItemId === "simpl-ai") {
       // sidePanel.open must run inside the click's user gesture, before any await.
       chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
@@ -175,6 +189,9 @@ importScripts("sites-sync.js");
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (typeof message?.type === "string" && message.type.startsWith("SIMPL_AI_")) {
       return false; // answered by ai-background.js
+    }
+    if (typeof message?.type === "string" && (message.type.startsWith("SIMPL_TOOL_") || message.type.startsWith("SIMPL_FLOW_"))) {
+      return false; // answered by toolkit/tools-background.js
     }
     handleRuntimeMessage(message, sender)
       .then((response) => {

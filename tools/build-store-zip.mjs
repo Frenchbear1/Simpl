@@ -19,7 +19,7 @@ const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "u
 
 // What ships. Top-level files by extension, plus these folders in full.
 const TOP_LEVEL_EXTENSIONS = new Set([".json", ".js", ".css", ".html", ".md"]);
-const INCLUDE_DIRS = ["icons", "licenses", "resources", "rules"];
+const INCLUDE_DIRS = ["icons", "licenses", "resources", "rules", "toolkit"];
 // Docs for the developer, not the extension.
 const EXCLUDE_FILES = new Set(["STORE_LISTING.md"]);
 

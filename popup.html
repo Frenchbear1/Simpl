@@ -80,6 +80,27 @@
           </span>
           <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
         </button>
+        <button id="openTools" class="card tools-card" type="button">
+          <span class="card-icon tools" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><path d="M17 13.5v7M13.5 17h7"/></svg>
+          </span>
+          <span class="card-text">
+            <strong>Tools</strong>
+            <small id="toolsHint">PDF merge, ruler, screenshots, flows and more</small>
+          </span>
+          <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+      </section>
+
+      <section id="toolsView" class="tools-view" hidden aria-label="Tools">
+        <div class="tools-head">
+          <button id="toolsBack" class="icon-button back" type="button" title="Back" aria-label="Back">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+          </button>
+          <input id="toolsSearch" type="search" placeholder="Search tools" aria-label="Search tools" autocomplete="off">
+        </div>
+        <div id="toolsList" class="tools-list"></div>
+        <p id="toolsMessage" class="message" role="status" hidden></p>
       </section>
 
       <section class="youtube" id="youtubeSection" hidden aria-labelledby="youtubeHeading">
@@ -114,5 +135,7 @@
     </main>
 
     <script src="popup.js"></script>
+    <script src="toolkit/catalog.js"></script>
+    <script src="toolkit/popup-tools.js"></script>
   </body>
 </html>

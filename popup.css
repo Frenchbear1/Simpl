@@ -642,3 +642,136 @@ input[type="checkbox"][role="switch"]:disabled {
     transition-duration: 1ms !important;
   }
 }
+
+/* Tools */
+.card-icon.tools {
+  color: #8b5cf6;
+  background: color-mix(in srgb, #8b5cf6 14%, transparent);
+}
+
+.tools-card:hover .chev {
+  transform: translateX(2px);
+}
+
+body.tools-open main > :not(.tools-view) {
+  display: none !important;
+}
+
+.tools-view {
+  display: grid;
+  gap: 10px;
+  animation: tools-in 220ms var(--ease);
+}
+
+@keyframes tools-in {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+.tools-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon-button.back:hover svg {
+  transform: translateX(-2px);
+}
+
+#toolsSearch {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+  font-size: 13px;
+}
+
+#toolsSearch:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+.tools-list {
+  display: grid;
+  gap: 12px;
+  max-height: 470px;
+  overflow: auto;
+  margin: 0 -4px;
+  padding: 0 4px 2px;
+}
+
+.tools-group h2 {
+  margin: 0 2px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.tools-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tool-tile {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 6px;
+  min-height: 78px;
+  padding: 10px 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--surface);
+  text-align: center;
+  transition: border-color 160ms ease, transform 120ms ease, box-shadow 160ms ease;
+}
+
+.tool-tile:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  box-shadow: var(--shadow);
+}
+
+.tool-tile:active:not(:disabled) {
+  transform: scale(.96);
+}
+
+.tool-tile .tile-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.tool-tile .tile-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.tool-tile .tile-name {
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.tool-tile:disabled .tile-icon {
+  color: var(--muted);
+  background: var(--hover);
+}
+
+.tools-empty {
+  padding: 20px 0;
+  color: var(--muted);
+  text-align: center;
+}
