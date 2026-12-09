@@ -670,7 +670,8 @@
       await openPage(`options.html#${message.route || "tools"}`, sender.tab);
       return { ok: true };
     },
-    ...flowHandlers
+    ...flowHandlers,
+    ...(self.SimplYtdlHandlers || {})
   };
 
   const SERIAL_FREE = new Set(["SIMPL_FLOW_LIST", "SIMPL_FLOW_GET", "SIMPL_FLOW_OPEN_LIBRARY"]);

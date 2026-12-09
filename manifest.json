@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Simpl",
-  "version": "1.25.0",
+  "version": "1.26.0",
   "minimum_chrome_version": "121",
   "description": "Block ads and annoyances, hide any page element, change any website with your own AI, and use 20+ built-in tools.",
   "permissions": [
@@ -18,7 +18,8 @@
   "optional_permissions": [
     "userScripts",
     "identity",
-    "debugger"
+    "debugger",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "<all_urls>"

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>YouTube download setup – Simpl</title>
+    <script src="../ui-theme.js"></script>
+    <link rel="stylesheet" href="page.css">
+    <style>
+      ol.steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+      .step { display: flex; gap: 12px; align-items: flex-start; }
+      .num { flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--hover); }
+      .step.ok .num { background: #16a34a; color: #fff; }
+      .step .grow { display: grid; gap: 8px; }
+      .cmd { display: block; padding: 10px 12px; border-radius: 10px; background: var(--hover); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+      .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+      pre.out { white-space: pre-wrap; font-size: 11.5px; max-height: 160px; overflow: auto; margin: 0; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <img src="../icons/icon-48.png" alt="" width="36" height="36">
+        <div class="titles">
+          <h1>Set up YouTube download</h1>
+          <p>YouTube doesn't let extensions save videos by themselves, so Simpl hands downloads to a small helper on your computer that runs yt-dlp and ffmpeg. You only do this once.</p>
+        </div>
+      </header>
+
+      <section class="card step" id="step1">
+        <span class="num">1</span>
+        <div class="grow">
+          <h2>Let Simpl talk to the helper</h2>
+          <p class="small muted">Chrome asks before an extension can talk to an app on your computer.</p>
+          <div class="buttons"><button id="allow" class="primary" type="button">Allow</button></div>
+          <p class="small" id="allowStatus"></p>
+        </div>
+      </section>
+
+      <section class="card step" id="step2">
+        <span class="num">2</span>
+        <div class="grow">
+          <h2>Install the helper (Windows)</h2>
+          <ol class="steps small">
+            <li>Press <b>Copy command</b> below.</li>
+            <li>Press the <b>Windows key</b>, type <b>PowerShell</b>, and press <b>Enter</b>. (Not as administrator.)</li>
+            <li><b>Right-click</b> inside the blue window to paste, then press <b>Enter</b>.</li>
+            <li>Wait for <b>Done</b> (a minute or two; ffmpeg is a big download), then come back here.</li>
+          </ol>
+          <code class="cmd" id="cmd"></code>
+          <div class="buttons"><button id="copy" class="primary" type="button">Copy command</button></div>
+          <p class="small muted">It installs into <span class="mono">%LOCALAPPDATA%\Simpl\ytdl</span> for your account only: yt-dlp, ffmpeg and deno, plus the helper script. No admin rights, nothing else changes.</p>
+        </div>
+      </section>
+
+      <section class="card step" id="step3">
+        <span class="num">3</span>
+        <div class="grow">
+          <h2>Check the connection</h2>
+          <div class="buttons">
+            <button id="check" class="primary" type="button">Check connection</button>
+            <button id="update" type="button" disabled>Update yt-dlp</button>
+          </div>
+          <div class="notice" id="status" hidden></div>
+          <pre class="out muted" id="out" hidden></pre>
+          <p class="small muted">If downloads start failing after a YouTube change, press <b>Update yt-dlp</b>. The helper also updates it by itself once a week.</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Remove the helper</h2>
+        <p class="small muted">Run this in PowerShell. Your downloaded files stay where they are.</p>
+        <code class="cmd" id="uninstall"></code>
+      </section>
+    </div>
+    <script src="ytdl-setup.js"></script>
+  </body>
+</html>

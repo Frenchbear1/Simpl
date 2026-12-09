@@ -22,6 +22,21 @@ const TOP_LEVEL_EXTENSIONS = new Set([".json", ".js", ".css", ".html", ".md"]);
 const INCLUDE_DIRS = ["icons", "licenses", "resources", "rules", "toolkit"];
 // Docs for the developer, not the extension.
 const EXCLUDE_FILES = new Set(["STORE_LISTING.md"]);
+// YouTube download needs the helper app and isn't allowed in the Chrome Web Store, so the store
+// build leaves out its files, its catalog entry (between the @store-exclude markers) and the
+// nativeMessaging permission. Loading the folder unpacked keeps it.
+const STORE_EXCLUDE = /^toolkit\/ytdl[\w-]*\.(js|html)$/;
+const storeVersion = (name, data) => {
+  if (name === "manifest.json") {
+    const m = JSON.parse(data.toString("utf8"));
+    m.optional_permissions = (m.optional_permissions || []).filter((p) => p !== "nativeMessaging");
+    return Buffer.from(`${JSON.stringify(m, null, 2)}\n`);
+  }
+  if (name === "toolkit/catalog.js") {
+    return Buffer.from(data.toString("utf8").replace(/^[ \t]*\/\/ @store-exclude-start[\s\S]*?\/\/ @store-exclude-end[^\n]*\n/gm, ""));
+  }
+  return data;
+};
 
 function walk(dir) {
   const out = [];
@@ -41,7 +56,7 @@ for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
   }
 }
 for (const dir of INCLUDE_DIRS) {
-  if (fs.existsSync(path.join(root, dir))) files.push(...walk(dir));
+  if (fs.existsSync(path.join(root, dir))) files.push(...walk(dir).filter((f) => !STORE_EXCLUDE.test(f)));
 }
 files.sort();
 
@@ -85,7 +100,7 @@ const chunks = [];
 const central = [];
 let offset = 0;
 for (const name of files) {
-  const data = fs.readFileSync(path.join(root, name));
+  const data = storeVersion(name, fs.readFileSync(path.join(root, name)));
   const deflated = zlib.deflateRawSync(data, { level: 9 });
   const useDeflate = deflated.length < data.length;
   const body = useDeflate ? deflated : data;

@@ -5,6 +5,12 @@ importScripts("adblock-background.js");
 // Hidden elements follow the user's Chrome profile through Chrome Sync.
 importScripts("sites-sync.js");
 // Tools (Links to PDF, Flows, ruler, screenshots, transcripts…) live in toolkit/.
+// YouTube download talks to a helper app; it is left out of the store build, so load it only if present.
+try {
+  importScripts("toolkit/ytdl-background.js");
+} catch {
+  // Not in this build.
+}
 importScripts("toolkit/catalog.js", "toolkit/tools-background.js");
 
 (() => {
