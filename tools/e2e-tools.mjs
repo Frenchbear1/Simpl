@@ -24,8 +24,8 @@ const copy = mkdtempSync(join(tmpdir(), "simpl-tools-ext-"));
 const skip = new Set([".git", "dist", "node_modules", "tools"]);
 cpSync(ROOT, copy, { recursive: true, filter: (src) => !skip.has(basename(src)) });
 const manifest = JSON.parse(readFileSync(join(copy, "manifest.json"), "utf8"));
-manifest.permissions.push("debugger", "nativeMessaging");
-manifest.optional_permissions = manifest.optional_permissions.filter((p) => p !== "debugger" && p !== "nativeMessaging");
+manifest.permissions.push("debugger");
+manifest.optional_permissions = manifest.optional_permissions.filter((p) => p !== "debugger");
 writeFileSync(join(copy, "manifest.json"), JSON.stringify(manifest, null, 2));
 
 // ---------------------------------------------------------------- test site
@@ -407,10 +407,6 @@ const main = async () => {
         const body = JSON.parse(route.request().postData() || "{}");
         return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(transcriptJson(body.params === "PARAMS_ES" ? "es" : "en")) });
       }
-      if (u.pathname === "/playlist") {
-        const data = { contents: [1, 2, 3].map((n) => ({ playlistVideoRenderer: { videoId: `vid${n}xxxxxx`, title: { simpleText: `Lesson ${n}` } } })), metadata: { playlistMetadataRenderer: { title: "Ground school" } } };
-        return route.fulfill({ status: 200, contentType: "text/html", body: `<html><script>var ytInitialData = ${JSON.stringify(data)};</script></html>` });
-      }
       if (u.pathname === "/video.mp4") return route.fulfill({ status: 200, contentType: "video/mp4", body: readFileSync(join(ROOT, "resources", "noop-1s.mp4")) });
       return route.fulfill({ status: 204, body: "" });
     });
@@ -434,38 +430,6 @@ const main = async () => {
     await yt.waitForTimeout(600);
     assert(await inShadow(yt, "transcript", ".line:has-text('Hola a todos')").count() === 1, "switching language reloads the transcript");
     assert((await run("transcript", `${base}/`)).ok === false, "transcript refuses non-YouTube pages");
-
-    // ------------------------------------------------ YouTube download (no helper installed here)
-    await yt.goto("https://www.youtube.com/watch?v=abc123XYZ&list=PLground");
-    await yt.waitForTimeout(500);
-    assert((await run("ytdl", "https://www.youtube.com/watch")).ok !== false, "YouTube download opens on YouTube");
-    await inShadow(yt, "ytdl", ".setup").waitFor({ timeout: 8000 });
-    assert(/isn't installed|helper/i.test(await inShadow(yt, "ytdl", ".setup").textContent()), "without the helper it shows the one-time setup");
-    assert(await inShadow(yt, "ytdl", "button:has-text('Download')").isDisabled(), "Download waits for the helper");
-    await inShadow(yt, "ytdl", "button:has-text('Whole playlist (3)')").waitFor({ timeout: 8000 });
-    assert(true, "a playlist page offers the whole playlist with its size");
-    assert(await inShadow(yt, "ytdl", "button:has-text('This video')").isEnabled(), "and still offers just this video");
-    await inShadow(yt, "ytdl", "button:has-text('Whole playlist')").click();
-    assert(/Ground school/.test(await inShadow(yt, "ytdl", ".hint").first().textContent()), "the playlist name is shown");
-    assert(await inShadow(yt, "ytdl", "text=Trim to a part").isHidden(), "trim is hidden for whole playlists");
-    await inShadow(yt, "ytdl", "button:has-text('This video')").click();
-    await inShadow(yt, "ytdl", "button:has-text('MP3 audio')").click();
-    assert(await inShadow(yt, "ytdl", "select[aria-label='Quality'] option[value='320']").count() === 1, "MP3 offers bitrates");
-    await inShadow(yt, "ytdl", "text=Trim to a part").click();
-    await inShadow(yt, "ytdl", "input[aria-label='End time']").fill("1:05");
-    await inShadow(yt, "ytdl", "input[aria-label='End time']").press("Enter");
-    const clipText = await inShadow(yt, "ytdl", ".length").textContent();
-    console.log("clip:", clipText);
-    assert(/Clip length 1:05 of 2:00/.test(clipText), "trim times update the clip length");
-    if (SHOTS) await yt.screenshot({ path: join(SHOTS, "ytdl.png") });
-    const setupPage = context.waitForEvent("page");
-    await inShadow(yt, "ytdl", "button:has-text('Set up the helper')").click();
-    const setup = await setupPage;
-    watch(setup, "ytdl-setup");
-    await setup.waitForLoadState();
-    assert(/-ExtensionId [a-p]{32}/.test(await setup.locator("#cmd").textContent()), "setup page shows the install command with this extension's ID");
-    if (SHOTS) await setup.screenshot({ path: join(SHOTS, "ytdl-setup.png"), fullPage: true });
-    await setup.close();
 
     // ------------------------------------------------ Settings → Tools
     const opts = await context.newPage();

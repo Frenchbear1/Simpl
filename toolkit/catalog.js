@@ -22,12 +22,6 @@
       desc: "Read, search and download a video's transcript (or a whole playlist's).",
       keywords: "youtube captions subtitles srt vtt text",
       icon: P('<rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="M7 11h4M13 11h4M7 15h7"/>') },
-    // @store-exclude-start (needs the helper app; left out of the Chrome Web Store build)
-    { id: "ytdl", name: "YouTube download", group: "Save & capture", run: "page", files: ["toolkit/ytdl.js"], youtube: true,
-      desc: "Save a video as MP4 or its audio as MP3. Pick the quality and trim it to just the part you want.",
-      keywords: "youtube download mp3 mp4 video audio save trim clip yt-dlp",
-      icon: P('<rect x="2.5" y="4" width="19" height="13" rx="3"/><path d="m10 8 4 2.5-4 2.5z"/><path d="M12 17v4M9 19l3 2 3-2"/>') },
-    // @store-exclude-end
     { id: "markdown", name: "Copy as Markdown", group: "Save & capture", run: "page", files: ["toolkit/page-text.js"],
       desc: "Copy the main text of this page as clean Markdown, ready for notes or AI.",
       keywords: "markdown article text reader copy md",
