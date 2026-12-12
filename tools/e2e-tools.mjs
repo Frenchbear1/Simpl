@@ -50,6 +50,18 @@ const LOGIN = page("Sign in", `<h1>Sign in</h1><form action="/welcome" method="g
 <label><input id="remember" name="remember" type="checkbox" value="yes"> Remember me</label><br><br>
 <label>Plan <select id="plan" name="plan"><option value="free">Free</option><option value="pro">Pro</option></select></label><br><br>
 <button id="go" type="submit">Sign in</button></form>`);
+const SHOP = page("Plane Shop", `
+<header class="site-header"><nav class="main-nav"><a href="/">Home</a><a href="/shop">Shop</a><a href="/about">About</a><a href="/login">Sign in</a></nav></header>
+<main><h1>Planes for sale</h1><form class="search" action="/search"><input name="q" type="search" placeholder="Search planes"></form>
+<div class="product-grid css-9xk2ab">${Array.from({ length: 8 }, (_, i) => `<div class="product-card css-1a2b3c">
+<a class="product-link" href="/p/${i + 1}"><img class="thumb" src="/img/plane.svg" alt="Plane model ${i + 1}" width="120" height="60"><h3 class="product-title">Plane model ${i + 1}</h3></a>
+<span class="price">$${(1200 + i * 111).toLocaleString("en-US")}.99</span>
+<div class="stars" aria-label="${(3 + (i % 3) * 0.5).toFixed(1)} out of 5 stars">★★★★☆</div>
+<span class="reviews">${10 + i * 7} reviews</span>
+<time datetime="2026-11-${String(i + 1).padStart(2, "0")}">Nov ${i + 1}, 2026</time></div>`).join("")}</div>
+<nav class="pagination"><a href="/shop?page=1">1</a><a href="/shop?page=2">2</a><a rel="next" href="/shop?page=2">Next</a></nav></main>
+<footer><a href="/privacy">Privacy</a> <a href="/terms">Terms</a> <a href="/help">Help</a></footer>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"ItemList","name":"Planes","numberOfItems":8}</script>`);
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="#38a3d1"/><path d="M20 70 L200 50 L220 60 L40 80Z" fill="#fff"/></svg>';
 
 const site = createServer((req, res) => {
@@ -60,6 +72,7 @@ const site = createServer((req, res) => {
   };
   if (url.pathname === "/") return send("text/html", INDEX, { "Set-Cookie": "session=abc123; Path=/; HttpOnly" });
   if (url.pathname === "/login") return send("text/html", LOGIN);
+  if (url.pathname === "/shop") return send("text/html", SHOP);
   if (url.pathname === "/welcome") return send("text/html", page("Welcome", `<h1 id="hello">Welcome ${url.searchParams.get("email")}</h1><p id="got">${[...url.searchParams].map(([k, v]) => `${k}=${v}`).join("&")}</p>`));
   if (url.pathname === "/img/plane.svg") return send("image/svg+xml", SVG);
   if (url.pathname === "/video.mp4") return send("video/mp4", readFileSync(join(ROOT, "resources", "noop-1s.mp4")));
@@ -307,6 +320,38 @@ const main = async () => {
       await run(tool, `${base}/`);
       await web.waitForTimeout(100);
     }
+    // ------------------------------------------------ Page blueprint
+    await web.goto(`${base}/shop`);
+    await web.waitForTimeout(300);
+    await run("blueprint", `${base}/shop`);
+    await web.waitForTimeout(400);
+    assert(await shadow(web, "blueprint"), "Page blueprint opens");
+    if (SHOTS) await web.screenshot({ path: join(SHOTS, "blueprint.png") });
+    await inShadow(web, "blueprint", "button[data-view=json]").click();
+    const bp = JSON.parse(await inShadow(web, "blueprint", "textarea").inputValue());
+    const cards = bp.groups[0];
+    console.log("blueprint top group:", cards.label, cards.count, cards.item, cards.fields.map((f) => `${f.name}:${f.type}`).join(" "));
+    assert(cards.count === 8 && cards.itemMatches === 8, `top group is the 8 product cards (${cards.count}, ${cards.item})`);
+    assert(!/css-/.test(cards.item) && !/css-/.test(cards.container), "generated class names are left out of selectors");
+    const types = new Set(cards.fields.map((f) => f.type));
+    for (const t of ["price", "title", "link", "image", "rating", "date", "count"]) assert(types.has(t), `blueprint labels a ${t} field`);
+    assert(cards.fields.find((f) => f.type === "price").examples[0] === "$1,200.99", "price field has a real example value");
+    const extracted = await web.evaluate((src) => (0, eval)(src), cards.extract);
+    assert(extracted.length === 8 && extracted[7].price === "$1,977.99" && /\/p\/8$/.test(extracted[7].link) && extracted[7].title === "Plane model 8", `generated extraction code returns the 8 products (${JSON.stringify(extracted[7])})`);
+    assert(bp.pagination.some((p) => /page=2/.test(p.href)), "blueprint finds the next-page link");
+    assert(bp.data.jsonLd.some((j) => j.type === "ItemList") && bp.forms.some((f) => f.fields.some((x) => x.name === "q")), "blueprint lists JSON-LD and the search form");
+    assert(bp.landmarks.some((l) => l.region === "main") && bp.page.kind === "Product listing", `blueprint maps the layout (${bp.page.kind})`);
+    await inShadow(web, "blueprint", "button[data-view=markdown]").click();
+    const bpMd = await inShadow(web, "blueprint", "textarea").inputValue();
+    assert(/^# Page blueprint: Plane Shop/.test(bpMd) && bpMd.includes("| Field | Type | Selector inside item |") && bpMd.includes("```js"), "Markdown blueprint has the field table and code");
+    await inShadow(web, "blueprint", "button[data-view=summary]").click();
+    if (SHOTS) await web.screenshot({ path: join(SHOTS, "blueprint-summary.png") });
+    await web.keyboard.press("Escape");
+    await web.waitForTimeout(100);
+    assert(!(await shadow(web, "blueprint")), "Esc closes Page blueprint");
+    await web.goto(`${base}/`);
+    await web.waitForTimeout(300);
+
     const dlImages = context.waitForEvent("page");
     await run("images", `${base}/`);
     const gallery = await dlImages;

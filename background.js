@@ -131,7 +131,7 @@ importScripts("toolkit/catalog.js", "toolkit/tools-background.js");
       for (const item of items) {
         chrome.contextMenus.create({ ...item, contexts: MENU_CONTEXTS, documentUrlPatterns: MENU_PATTERNS }, () => void chrome.runtime.lastError);
       }
-      for (const id of ["ruler", "shot", "color", "pdf", "markdown", "inspect", "video", "qr"]) {
+      for (const id of ["ruler", "shot", "color", "pdf", "markdown", "inspect", "blueprint", "video", "qr"]) {
         const tool = self.SimplToolCatalog?.byId[id];
         if (!tool) continue;
         chrome.contextMenus.create({ id: `simpl-tool-${id}`, parentId: "simpl-tools", title: tool.name, contexts: MENU_CONTEXTS, documentUrlPatterns: MENU_PATTERNS }, () => void chrome.runtime.lastError);
