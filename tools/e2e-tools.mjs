@@ -341,35 +341,82 @@ const main = async () => {
       await run(tool, `${base}/`);
       await web.waitForTimeout(100);
     }
-    // ------------------------------------------------ Page blueprint
+    // ------------------------------------------------ Page blueprint: click to pick, similar items, options
     await web.goto(`${base}/shop`);
     await web.waitForTimeout(300);
     await run("blueprint", `${base}/shop`);
     await web.waitForTimeout(400);
     assert(await shadow(web, "blueprint"), "Page blueprint opens");
-    if (SHOTS) await web.screenshot({ path: join(SHOTS, "blueprint.png") });
+    assert(await inShadow(web, "blueprint", "[data-sugg]").count() >= 1, "blueprint suggests the repeating items it found");
+    // Nothing picked yet: Copy for AI still has the auto-detected products.
+    await inShadow(web, "blueprint", "button[data-tab=output]").click();
     await inShadow(web, "blueprint", "button[data-view=json]").click();
-    const bp = JSON.parse(await inShadow(web, "blueprint", "textarea").inputValue());
-    const cards = bp.groups[0];
-    console.log("blueprint top group:", cards.label, cards.count, cards.item, cards.fields.map((f) => `${f.name}:${f.type}`).join(" "));
-    assert(cards.count === 8 && cards.itemMatches === 8, `top group is the 8 product cards (${cards.count}, ${cards.item})`);
-    assert(!/css-/.test(cards.item) && !/css-/.test(cards.container), "generated class names are left out of selectors");
-    const types = new Set(cards.fields.map((f) => f.type));
-    for (const t of ["price", "title", "link", "image", "rating", "date", "count"]) assert(types.has(t), `blueprint labels a ${t} field`);
-    assert(cards.fields.find((f) => f.type === "price").examples[0] === "$1,200.99", "price field has a real example value");
-    const extracted = await web.evaluate((src) => (0, eval)(src), cards.extract);
-    assert(extracted.length === 8 && extracted[7].price === "$1,977.99" && /\/p\/8$/.test(extracted[7].link) && extracted[7].title === "Plane model 8", `generated extraction code returns the 8 products (${JSON.stringify(extracted[7])})`);
-    assert(bp.pagination.some((p) => /page=2/.test(p.href)), "blueprint finds the next-page link");
-    assert(bp.data.jsonLd.some((j) => j.type === "ItemList") && bp.forms.some((f) => f.fields.some((x) => x.name === "q")), "blueprint lists JSON-LD and the search form");
-    assert(bp.landmarks.some((l) => l.region === "main") && bp.page.kind === "Product listing", `blueprint maps the layout (${bp.page.kind})`);
+    const auto = JSON.parse(await inShadow(web, "blueprint", "textarea").inputValue());
+    assert(auto.collections[0]?.count === 8 && !auto.picked, `before picking, the blueprint uses the 8 auto-found products (${auto.collections[0]?.item})`);
+    await inShadow(web, "blueprint", "button[data-tab=build]").click();
+    // Pick a price, then a title in another card: one set of 8 with both fields.
+    await web.locator(".product-card .price").first().click();
+    await web.waitForTimeout(200);
+    assert(web.url() === `${base}/shop`, "picking doesn't click through");
+    await web.locator(".product-card h3").nth(2).click();
+    await web.waitForTimeout(200);
+    assert(web.url() === `${base}/shop`, "picking a title inside a link doesn't navigate");
+    await web.locator("h1").click({ modifiers: ["Alt"] });
+    await web.waitForTimeout(200);
+    if (SHOTS) await web.screenshot({ path: join(SHOTS, "blueprint.png") });
+    const readBp = async () => {
+      await inShadow(web, "blueprint", "button[data-tab=output]").click();
+      await inShadow(web, "blueprint", "button[data-view=json]").click();
+      const out = JSON.parse(await inShadow(web, "blueprint", "textarea").inputValue());
+      await inShadow(web, "blueprint", "button[data-tab=build]").click();
+      return out;
+    };
+    let bp = await readBp();
+    let cards = bp.collections[0];
+    console.log("blueprint picked:", cards.name, cards.count, cards.item, cards.fields.map((f) => `${f.name}:${f.type}:${f.read}`).join(" "));
+    assert(bp.picked && bp.collections.length === 1 && cards.count === 8, `clicking a price finds all 8 cards (${cards.item})`);
+    assert(!/css-/.test(cards.item), "generated class names are left out of selectors");
+    assert(cards.fields.map((f) => f.type).join(",") === "price,title,link", `picked fields are price, title and its link (${cards.fields.map((f) => f.type)})`);
+    assert(bp.values.length === 1 && bp.values[0].value === "Planes for sale", "Alt+click picks one single value");
+    let extracted = await web.evaluate((src) => (0, eval)(src), cards.extract);
+    assert(extracted.length === 8 && extracted[7].price === "$1,977.99" && extracted[7].title === "Plane model 8" && /\/p\/8$/.test(extracted[7].titleUrl), `generated code extracts all 8 picked items (${JSON.stringify(extracted[7])})`);
+    assert(cards.rows?.length === 8 && /product-card/.test(cards.itemHtml), "blueprint includes real data rows and one item's HTML");
+    // Find the rest of the fields.
+    await inShadow(web, "blueprint", "button:has-text('Find all fields')").click();
+    bp = await readBp();
+    const types = new Set(bp.collections[0].fields.map((f) => f.type));
+    for (const t of ["price", "title", "link", "image", "rating", "date", "count"]) assert(types.has(t), `Find all fields adds a ${t} field`);
+    // Click a picked field again to remove it.
+    const before = bp.collections[0].fields.length;
+    await web.locator(".product-card .price").nth(4).click();
+    bp = await readBp();
+    assert(bp.collections[0].fields.length === before - 1 && !bp.collections[0].fields.some((f) => f.type === "price"), "clicking a picked field again removes it");
+    // Bigger / smaller items.
+    assert(await inShadow(web, "blueprint", "button[title='Smaller items']").first().isVisible(), "item size can be changed");
+    // Options: turn off item HTML; it is remembered.
+    await inShadow(web, "blueprint", "details.opts summary").click();
+    await inShadow(web, "blueprint", "label.row:has-text('HTML of one item') input").uncheck();
+    await inShadow(web, "blueprint", "textarea[placeholder^='What should']").fill("Save every plane and its price to a sheet.");
+    await inShadow(web, "blueprint", "textarea[placeholder^='What should']").blur();
+    bp = await readBp();
+    assert(!bp.collections[0].itemHtml && bp.goal === "Save every plane and its price to a sheet.", "options change the blueprint");
+    const bpPrefs = await worker.evaluate(() => chrome.storage.local.get("simpl_blueprint_prefs").then((d) => d.simpl_blueprint_prefs));
+    assert(bpPrefs.inc.html === false, "blueprint options are remembered");
+    await inShadow(web, "blueprint", "button[data-tab=output]").click();
     await inShadow(web, "blueprint", "button[data-view=markdown]").click();
     const bpMd = await inShadow(web, "blueprint", "textarea").inputValue();
-    assert(/^# Page blueprint: Plane Shop/.test(bpMd) && bpMd.includes("| Field | Type | Selector inside item |") && bpMd.includes("```js"), "Markdown blueprint has the field table and code");
-    await inShadow(web, "blueprint", "button[data-view=summary]").click();
+    assert(/^# Page blueprint: Plane Shop/.test(bpMd) && bpMd.includes("## What I want to build") && bpMd.includes("| Field | Type | Selector inside item |") && bpMd.includes("```js") && /next page/.test(bpMd), "Markdown blueprint has the goal, fields, code and pagination");
+    await inShadow(web, "blueprint", "button[data-view=csv]").click();
+    const bpCsv = await inShadow(web, "blueprint", "textarea").inputValue();
+    assert(bpCsv.split(/\r?\n/).filter(Boolean).length === 9 && /Plane model 1/.test(bpCsv), "CSV view has a header and 8 rows");
+    await inShadow(web, "blueprint", "button[data-tab=build]").click();
     if (SHOTS) await web.screenshot({ path: join(SHOTS, "blueprint-summary.png") });
     await web.keyboard.press("Escape");
     await web.waitForTimeout(100);
     assert(!(await shadow(web, "blueprint")), "Esc closes Page blueprint");
+    await web.locator(".product-card h3").first().click();
+    await web.waitForTimeout(300);
+    assert(/\/p\/1$/.test(web.url()), "after closing, clicks reach the page again");
     await web.goto(`${base}/`);
     await web.waitForTimeout(300);
 

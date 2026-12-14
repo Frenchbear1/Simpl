@@ -1,11 +1,11 @@
-// Page blueprint: maps a page's layout, its repeating items (cards, rows, results), the
-// selectors that reach each field, and what each field holds (price, date, link, image...).
-// The result is a Markdown brief or JSON you can hand to an AI to build a scraper.
+// Page blueprint: click the things you want to scrape (as many as you like). Simpl finds every
+// item like each one, the selector for every field inside it and what the field holds (price,
+// date, link, image...), and writes it up as Markdown, JSON or CSV to hand to an AI.
 (() => {
   "use strict";
   if (globalThis.SimplToolBlueprint) return;
   globalThis.SimplToolBlueprint = true;
-  const { h, icon, panel, toast, copy, download, safeName, isOurs, cssPath, highlighter } = globalThis.SimplKit;
+  const { h, icon, panel, toast, copy, download, safeName, isOurs, cssPath, highlighter, esc } = globalThis.SimplKit;
 
   const SKIP = new Set(["script", "style", "noscript", "template", "svg", "canvas", "iframe", "head", "link", "meta", "select", "option", "datalist", "br", "hr", "path", "source", "track", "simpl-tool-ui", "dh-distraction-hider-ui"]);
   const CHROME_RE = /(^|[\s_-])(nav|navbar|menu|footer|header|breadcrumbs?|cookie|banner|advert|ads?|promo|social|share)($|[\s_-])/i;
@@ -177,13 +177,21 @@
   };
 
   // The readable pieces of an item: text, links, images, dates, ratings.
-  const leavesOf = (item) => {
+  const leavesOf = (item, opts = {}) => {
     const out = [];
-    const walk = [item, ...item.querySelectorAll("*")].slice(0, 400);
+    const max = opts.max || 80;
+    const walk = [item, ...item.querySelectorAll("*")].slice(0, 800);
     for (const el of walk) {
-      if (skipEl(el) || out.length >= 40) continue;
+      if (skipEl(el) || out.length >= max) continue;
       if (el.closest("svg") && el.localName !== "svg") continue;
-      if (!visible(el) && el.localName !== "meta") continue;
+      if (!opts.hidden && !visible(el) && el.localName !== "meta") continue;
+      if (opts.dataAttrs) {
+        for (const a of el.attributes) {
+          if (!a.name.startsWith("data-") || /^data-(simpl|v-|reactid|testid|test|qa|cy)/.test(a.name)) continue;
+          const v = a.value.trim();
+          if (v && v.length <= 120 && !/^[{[]/.test(v)) out.push({ el, attr: a.name, value: v });
+        }
+      }
       const tag = el.localName;
       if (tag === "img") {
         const lazy = ["data-src", "data-lazy-src", "data-original", "data-srcset"].find((a) => el.getAttribute(a));
@@ -214,7 +222,8 @@
     if (attr === "alt") return "image-alt";
     if (attr === "href") return "link";
     if (attr === "datetime") return "date";
-    if (attr === "aria-label" || attr === "title") return "rating";
+    if (attr === "html") return "html";
+    if ((attr === "aria-label" || attr === "title") && values.some((v) => TYPE_RE.rating.test(v))) return "rating";
     const vals = values.filter(Boolean);
     const votes = {};
     for (const v of vals) {
@@ -295,118 +304,6 @@
       kept.push(c);
     }
     return kept;
-  };
-
-  const describeGroup = (g, index) => {
-    const containerSel = uniqueSelector(g.container);
-    const items = g.items;
-    const common = classParts(items[0]).filter((p) => items.every((it) => it.matches(`${it.localName}${p}`)));
-    const tag = items[0].localName;
-    let itemPart = `${tag}${common.slice(0, 2).join("")}`;
-    if (!common.length) {
-      const attr = attrPart(items[0], ["data-testid", "data-test", "itemtype", "data-type", "role"]);
-      if (attr && items.every((it) => it.matches(`${tag}${attr}`))) itemPart = `${tag}${attr}`;
-    }
-    let itemSel = `${containerSel} > ${itemPart}`;
-    const matched = countIn(document, itemSel);
-    // A shorter selector is nicer when it finds exactly the same items.
-    if (common.length && countIn(document, itemPart) === items.length) itemSel = itemPart;
-
-    const sample = items.slice(0, 12);
-    const map = new Map();
-    let order = 0;
-    for (const it of sample) {
-      const seen = new Set();
-      for (const leaf of leavesOf(it)) {
-        const sel = relSelector(it, leaf.el);
-        const key = `${sel}@${leaf.attr}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        if (!map.has(key)) map.set(key, { sel, attr: leaf.attr, values: [], tags: [], hint: hintOf(leaf.el), itemprop: /^[a-z][\w-]{1,30}$/i.test(leaf.el.getAttribute("itemprop") || "") && leaf.attr !== "href" ? leaf.el.getAttribute("itemprop") : "", order: order++, hits: 0 });
-        const f = map.get(key);
-        f.hits++;
-        if (f.values.length < 12) f.values.push(leaf.value);
-        if (!f.tags.includes(leaf.el.localName)) f.tags.push(leaf.el.localName);
-        if (!f.hint) f.hint = hintOf(leaf.el);
-      }
-    }
-    const need = Math.max(2, Math.ceil(sample.length * 0.4));
-    let fields = [...map.values()].filter((f) => f.hits >= need).sort((a, b) => a.order - b.order);
-    // Drop fields that repeat another field's values exactly (a wrapper around the same text).
-    const sigs = new Set();
-    fields = fields.filter((f) => {
-      const s = `${f.attr === "text" ? "t" : f.attr}|${f.values.join("\u0001")}`;
-      if (sigs.has(s)) return false;
-      sigs.add(s);
-      return true;
-    }).slice(0, 16);
-    const names = new Set();
-    // Links that always end in the same word (/stargazers, /forks, /reviews) are named by it,
-    // and so is the text inside them.
-    const hrefWord = new Map();
-    for (const f of fields) {
-      if (f.attr !== "href") continue;
-      const words = f.values.map((v) => {
-        try {
-          return new URL(v).pathname.split("/").filter(Boolean).pop() || "";
-        } catch {
-          return "";
-        }
-      });
-      if (words.length > 1 && words.every((w) => w === words[0]) && /^[a-z][a-z-]{2,20}$/i.test(words[0])) hrefWord.set(f.sel, camel(words[0].toLowerCase()));
-    }
-    const titleSel = new Set(fields.filter((f) => f.attr === "text" && typeOf(f) === "title").map((f) => f.sel));
-    const out = fields.map((f) => {
-      const type = typeOf(f);
-      let base = f.itemprop || (f.hint && !["meta", "link", "url", "label"].includes(f.hint) ? f.hint : "");
-      if (f.attr === "href") base = hrefWord.get(f.sel) ? `${hrefWord.get(f.sel)}Url` : titleSel.has(f.sel) || (base && /title|name|headline/.test(base)) ? "titleUrl" : base && base !== "image" ? `${base}Url` : "link";
-      else if (f.attr === "text" && hrefWord.get(f.sel) && !["title", "image"].includes(type)) base = hrefWord.get(f.sel);
-      else if (type === "image") base = base && /image|thumb|photo|avatar/.test(base) ? base : "image";
-      else if (type === "image-alt") base = "imageAlt";
-      else if (type === "fixed text" && !base) base = "fixedText";
-      else if (!base) base = { title: "title", price: "price", date: "date", rating: "rating", count: "count", duration: "duration", email: "email", phone: "phone", percent: "discount", description: "description", label: "label", name: "name", number: "number" }[type] || "text";
-      base = camel(base);
-      let name = base;
-      if (names.has(name) && f.attr === "text" && base !== "text") name = `${base}Text`;
-      for (let i = 2; names.has(name); i++) name = `${base}${i}`;
-      names.add(name);
-      const distinct = [...new Set(f.values.filter(Boolean))];
-      return { name, type, selector: f.sel, read: f.attr, found: `${f.hits}/${sample.length}`, examples: distinct.slice(0, 3).map((v) => norm(v, 90)) };
-    });
-
-    const hintSrc = `${typeof items[0].className === "string" ? items[0].className : ""} ${items[0].getAttribute("itemtype") || ""} ${items[0].getAttribute("data-testid") || ""} ${tag}`.toLowerCase();
-    const word = ITEM_WORDS.find((w) => hintSrc.includes(w));
-    const hasPrice = out.some((f) => f.type === "price");
-    let label = word ? `${word[0].toUpperCase()}${word.slice(1)}s` : tag === "li" ? "List items" : tag === "a" ? "Links" : tag === "article" ? "Articles" : tag === "tr" ? "Rows" : "Repeating blocks";
-    if (!word && hasPrice) label = "Products";
-    const region = g.container.closest("nav, header, footer, aside, main, [role=main], [role=navigation]");
-    return {
-      id: index + 1,
-      label,
-      count: items.length,
-      region: region ? region.localName === "main" || region.getAttribute("role") === "main" ? "main" : region.localName === "nav" || region.getAttribute("role") === "navigation" ? "navigation" : region.localName : "page",
-      container: containerSel,
-      item: itemSel,
-      itemMatches: countIn(document, itemSel),
-      fields: out,
-      _container: g.container,
-      _items: items,
-      _matchedLong: matched
-    };
-  };
-
-  const snippetFor = (group) => {
-    const lines = group.fields.filter((f) => f.type !== "image-alt" || group.fields.length < 6).map((f) => {
-      const target = f.selector === ":scope" ? "el" : `el.querySelector(${JSON.stringify(f.selector)})`;
-      const opt = f.selector === ":scope" ? "" : "?";
-      let read;
-      if (f.read === "text") read = `${target}${opt}.textContent.trim()`;
-      else if (f.read === "href") read = `${target}${opt}.href`;
-      else if (f.read === "src") read = `${target}${opt}.currentSrc || ${target}${opt}.src`;
-      else read = `${target}${opt}.getAttribute(${JSON.stringify(f.read)})`;
-      return `  ${/^[A-Za-z_$][\w$]*$/.test(f.name) ? f.name : JSON.stringify(f.name)}: ${read},`;
-    });
-    return `// ${group.label}: ${group.count} on this page\n[...document.querySelectorAll(${JSON.stringify(group.item)})].map((el) => ({\n${lines.join("\n")}\n}))`;
   };
 
   // ---------------------------------------------------------- the rest of the page
@@ -595,75 +492,230 @@
     return "Page";
   };
 
-  const scan = (root = document.body) => {
-    const started = performance.now();
-    const groups = findGroups(root).map(describeGroup);
-    const bp = {
-      page: {
-        url: location.href,
-        title: document.title,
-        lang: document.documentElement.lang || "",
-        description: norm(document.querySelector('meta[name="description"]')?.content || "", 200),
-        canonical: document.querySelector("link[rel=canonical]")?.href || "",
-        scope: root === document.body ? "whole page" : uniqueSelector(root),
-        viewport: `${innerWidth}×${innerHeight}`,
-        scrollHeight: document.documentElement.scrollHeight,
-        scannedAt: new Date().toISOString()
-      },
-      groups,
-      landmarks: landmarks(root),
-      headings: headings(root),
-      tables: tables(root),
-      forms: forms(root),
-      pagination: pagination(root),
-      data: builtInData(),
-      media: { images: root.querySelectorAll("img").length, videos: root.querySelectorAll("video").length, iframes: [...root.querySelectorAll("iframe")].map((f) => f.src).filter(Boolean).slice(0, 6) }
-    };
-    bp.page.kind = pageKind(bp);
-    for (const g of groups) g.extract = snippetFor(g);
-    bp.ms = Math.round(performance.now() - started);
-    return bp;
+  // ---------------------------------------------------------- reading values
+  const TYPES = ["text", "title", "price", "date", "rating", "count", "number", "percent", "duration", "link", "image", "image-alt", "description", "label", "name", "email", "phone", "fixed text", "html"];
+  const COLORS = ["#8b5cf6", "#f97316", "#22c55e", "#ec4899", "#0ea5e9", "#eab308", "#14b8a6", "#ef4444"];
+  const queryAll = (sel) => {
+    try {
+      return [...document.querySelectorAll(sel)].filter((e) => !isOurs(e));
+    } catch {
+      return [];
+    }
+  };
+  const findIn = (item, sel) => {
+    if (!item) return null;
+    if (sel === ":scope") return item;
+    try {
+      return item.querySelector(sel);
+    } catch {
+      return null;
+    }
+  };
+  const readVal = (el, read) => {
+    if (!el) return "";
+    if (read === "text") return norm(el.textContent, 400);
+    if (read === "href") return el.href || el.getAttribute("href") || "";
+    if (read === "src") return el.currentSrc || el.src || el.getAttribute("src") || "";
+    if (read === "html") return norm(el.innerHTML, 400);
+    return el.getAttribute(read) ?? "";
+  };
+  const readsFor = (el) => {
+    const out = [];
+    if (el.localName === "img") out.push("src", "alt");
+    if (el.localName === "a" && el.getAttribute("href")) out.push("href");
+    out.push("text");
+    for (const a of el.attributes) {
+      if (["class", "style"].includes(a.name) || a.name.startsWith("on") || a.value.length > 300) continue;
+      out.push(a.name);
+    }
+    out.push("html");
+    return [...new Set(out)];
+  };
+  const defaultRead = (el) => {
+    const tag = el.localName;
+    if (tag === "img") return "src";
+    if (tag === "meta") return "content";
+    if ((el.textContent || "").trim()) return "text";
+    if (el.getAttribute("aria-label")) return "aria-label";
+    if (el.getAttribute("title")) return "title";
+    if (tag === "a") return "href";
+    return "text";
+  };
+  const fieldName = (el, read, type, taken) => {
+    const ip = el?.getAttribute?.("itemprop") || "";
+    let base = /^[a-z][\w-]{1,30}$/i.test(ip) && read !== "href" ? ip : "";
+    const hint = el ? hintOf(el) : "";
+    if (!base && hint && !["meta", "link", "url", "label"].includes(hint)) base = hint;
+    if (read === "href") base = base && !/image|thumb|photo/.test(base) ? `${base}Url` : "link";
+    else if (type === "image") base = base && /image|thumb|photo|avatar/.test(base) ? base : "image";
+    else if (type === "image-alt") base = "imageAlt";
+    else if (type === "fixed text" && !base) base = "fixedText";
+    else if (!base) {
+      base = { title: "title", price: "price", date: "date", rating: "rating", count: "count", duration: "duration", email: "email", phone: "phone", percent: "discount", description: "description", label: "label", name: "name", number: "number", html: "html" }[type]
+        || (!["text", "html"].includes(read) ? read.replace(/^(data|aria)-/, "") : "text");
+    }
+    base = camel(base);
+    let name = base;
+    for (let i = 2; taken.has(name); i++) name = `${base}${i}`;
+    return name;
   };
 
-  const toJSON = (bp) => JSON.stringify(bp, (k, v) => (k.startsWith("_") ? undefined : v), 2);
+  // ---------------------------------------------------------- similar items
+  const sigOf = (e) => `${e.localName}${classParts(e)[0] || attrPart(e, ["data-testid", "data-test", "itemtype", "data-type"]) || ""}`;
+  const nested = (list) => list.some((x, i) => list.some((y, j) => i !== j && x.contains(y)));
+  const itemPartOf = (a, items) => {
+    const tag = a.localName;
+    const common = classParts(a).filter((p) => items.every((it) => it.matches(`${tag}${p}`)));
+    if (common.length) return { part: `${tag}${common.slice(0, 2).join("")}`, classed: true };
+    const at = attrPart(a, ["data-testid", "data-test", "itemtype", "data-type", "role"]);
+    if (at && items.every((it) => it.matches(`${tag}${at}`))) return { part: `${tag}${at}`, classed: true };
+    return { part: tag, classed: false };
+  };
+  // Every way to see `el` as one field of a repeating item, smallest item first.
+  const levelsFor = (el) => {
+    const levels = [];
+    const push = (a, itemSel, depth, how) => {
+      if (levels.some((l) => l.itemSel === itemSel)) return;
+      const items = queryAll(itemSel);
+      if (items.length < 2 || !items.includes(a) || nested(items.slice(0, 60))) return;
+      const rel = relSelector(a, el);
+      const hits = items.filter((it) => findIn(it, rel)).length;
+      if (hits < Math.max(2, Math.ceil(items.length * 0.5))) return;
+      levels.push({ depth, item: a, itemSel, count: items.length, how });
+    };
+    for (let a = el, depth = 0; a && a !== document.body && a !== document.documentElement && depth < 14; a = a.parentElement, depth++) {
+      const p = a.parentElement;
+      if (!p || skipEl(a)) continue;
+      const sig = sigOf(a);
+      const sibs = [...p.children].filter((c) => !skipEl(c) && sigOf(c) === sig);
+      const { part, classed } = itemPartOf(a, sibs.length >= 2 ? sibs : [a]);
+      if (sibs.length >= 2) push(a, `${uniqueSelector(p)} > ${part}`, depth, "siblings");
+      if (classed) push(a, part, depth, "page");
+    }
+    return levels;
+  };
+  // The item should hold the clicked thing (not be it), so prefer levels above it. Among
+  // those, most items wins; on a tie, the bigger item (it holds more fields).
+  const bestLevel = (levels) => {
+    const pool = levels.some((l) => l.depth >= 1 && l.count >= 3) ? levels.filter((l) => l.depth >= 1 && l.count >= 3) : levels;
+    let best = null;
+    for (const l of pool) {
+      if (!best || l.count > best.count || (l.count === best.count && (l.depth > best.depth || (l.depth === best.depth && l.itemSel.length < best.itemSel.length)))) best = l;
+    }
+    return Math.max(0, levels.indexOf(best));
+  };
 
+  // Fields found automatically inside a set's items.
+  const discover = (items, prefs) => {
+    const sample = items.slice(0, 12);
+    const map = new Map();
+    let order = 0;
+    for (const it of sample) {
+      const seen = new Set();
+      for (const leaf of leavesOf(it, { dataAttrs: prefs.dataAttrs, hidden: prefs.hidden })) {
+        const sel = relSelector(it, leaf.el);
+        const key = `${sel}@${leaf.attr}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (!map.has(key)) map.set(key, { sel, read: leaf.attr, el: leaf.el, values: [], tags: [], hint: hintOf(leaf.el), order: order++, hits: 0 });
+        const f = map.get(key);
+        f.hits++;
+        if (f.values.length < 12) f.values.push(leaf.value);
+        if (!f.tags.includes(leaf.el.localName)) f.tags.push(leaf.el.localName);
+      }
+    }
+    const need = Math.max(2, Math.ceil(sample.length * (prefs.presence / 100)));
+    const sigs = new Set();
+    return [...map.values()].filter((f) => f.hits >= Math.min(need, sample.length)).sort((a, b) => a.order - b.order).filter((f) => {
+      const s = `${f.read === "text" ? "t" : f.read}|${f.values.join("\u0001")}`;
+      if (sigs.has(s)) return false;
+      sigs.add(s);
+      return true;
+    }).slice(0, 40);
+  };
+
+  const cleanHtml = (el, max = 2500) => {
+    if (!el) return "";
+    const c = el.cloneNode(true);
+    c.querySelectorAll("script, style, noscript, template, simpl-tool-ui").forEach((x) => x.remove());
+    c.querySelectorAll("svg").forEach((x) => {
+      x.innerHTML = "";
+    });
+    for (const x of [c, ...c.querySelectorAll("*")]) {
+      for (const a of [...x.attributes]) {
+        if (a.name.startsWith("on") || a.name === "style" || a.name.startsWith("data-simpl")) x.removeAttribute(a.name);
+        else if (a.value.startsWith("data:")) x.setAttribute(a.name, "data:…");
+        else if (a.value.length > 140) x.setAttribute(a.name, `${a.value.slice(0, 140)}…`);
+      }
+    }
+    const html = c.outerHTML.replace(/<!--[\s\S]*?-->/g, "").replace(/>\s+</g, "><").replace(/\s{2,}/g, " ").replace(/></g, ">\n<");
+    return html.length > max ? `${html.slice(0, max)}\n<!-- …cut, ${html.length.toLocaleString()} chars in all -->` : html;
+  };
+
+  const ident2 = (name) => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name));
+  const readCode = (target, read, optional) => {
+    const o = optional ? "?" : "";
+    if (read === "text") return `${target}${o}.textContent.trim()`;
+    if (read === "href") return `${target}${o}.href`;
+    if (read === "src") return `(${target}${o}.currentSrc || ${target}${o}.src)`;
+    if (read === "html") return `${target}${o}.innerHTML`;
+    return `${target}${o}.getAttribute(${JSON.stringify(read)})`;
+  };
+  const codeFor = (col) => {
+    const lines = col.fields.map((f) => {
+      const t = f.selector === ":scope" ? "el" : `el.querySelector(${JSON.stringify(f.selector)})`;
+      return `  ${ident2(f.name)}: ${readCode(t, f.read, f.selector !== ":scope")},`;
+    });
+    return `// ${col.name}: ${col.count} on this page\n[...document.querySelectorAll(${JSON.stringify(col.item)})].map((el) => ({\n${lines.join("\n")}\n}))`;
+  };
+  const codeAll = (bp) => {
+    const parts = bp.collections.map((c) => `  ${ident2(camel(c.name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()) || "items")}: ${codeFor(c).split("\n").slice(1).join("\n  ")},`);
+    for (const v of bp.values) parts.push(`  ${ident2(v.name)}: ${readCode(`document.querySelector(${JSON.stringify(v.selector)})`, v.read, true)},`);
+    return `// Paste into the page's DevTools console, or use in a content script\n({\n${parts.join("\n")}\n})`;
+  };
+
+  // ---------------------------------------------------------- output
   const cell = (s) => String(s ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
   const code = (s) => (s ? `\`${String(s).replace(/`/g, "'")}\`` : "");
+  const toJSON = (bp) => JSON.stringify(bp, null, 2);
+  const csvCell = (v) => (/[",\n\r]/.test(String(v ?? "")) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? ""));
+  const toCSV = (rows) => {
+    if (!rows?.length) return "";
+    const keys = Object.keys(rows[0]);
+    return `${[keys.map(csvCell).join(","), ...rows.map((r) => keys.map((k) => csvCell(r[k])).join(","))].join("\r\n")}\r\n`;
+  };
   const toMarkdown = (bp) => {
     const L = [];
     const p = bp.page;
-    L.push(`# Page blueprint: ${p.title || p.url}`);
-    L.push("");
+    L.push(`# Page blueprint: ${p.title || p.url}`, "");
     L.push(`- URL: ${p.url}`);
-    L.push(`- Looks like: ${p.kind}${bp.data.tech.length ? ` · Built with: ${bp.data.tech.join(", ")}` : ""}`);
-    L.push(`- Scanned: ${p.scope}, viewport ${p.viewport}, page height ${p.scrollHeight}px${p.lang ? `, lang ${p.lang}` : ""}`);
+    L.push(`- Looks like: ${p.kind}${bp.data?.tech?.length ? ` · Built with: ${bp.data.tech.join(", ")}` : ""}`);
+    L.push(`- Viewport ${p.viewport}, page height ${p.scrollHeight}px${p.lang ? `, lang ${p.lang}` : ""}`);
     if (p.description) L.push(`- Description: ${p.description}`);
     L.push("");
-    L.push("> Made by Simpl's Page blueprint. Selectors were checked against the live page when it was scanned. \"Inside item\" selectors are relative to one item: use `item.querySelector(selector)`, and `:scope` means the item itself. \"Read\" says what to take: `text` = textContent, otherwise the attribute with that name. Class names that looked auto-generated were left out on purpose, because they change between builds.");
-    L.push("");
-    L.push("## Repeating items (most likely what you want to scrape)");
-    L.push("");
-    if (!bp.groups.length) L.push("No repeating items found. The page may load them later (scroll, then scan again) or they may be inside an iframe.");
-    for (const g of bp.groups) {
-      L.push(`### ${g.id}. ${g.label}: ${g.count} on the page${g.region !== "main" && g.region !== "page" ? ` (in ${g.region})` : ""}`);
-      L.push("");
-      L.push(`- Container: ${code(g.container)}`);
-      L.push(`- Each item: ${code(g.item)} (matches ${g.itemMatches})`);
-      L.push("");
-      if (g.fields.length) {
-        L.push("| Field | Type | Selector inside item | Read | Found in | Examples |");
-        L.push("| --- | --- | --- | --- | --- | --- |");
-        for (const f of g.fields) L.push(`| ${cell(f.name)} | ${f.type} | ${cell(code(f.selector))} | ${f.read} | ${f.found} | ${cell(f.examples.map((e) => `"${e}"`).join(", "))} |`);
+    if (bp.goal) L.push("## What I want to build", "", bp.goal, "");
+    L.push(`> Made by Simpl's Page blueprint. ${bp.picked ? "I picked these elements by hand on the page." : "These were found automatically."} Selectors were checked against the live page. "Selector inside item" is relative to one item: use \`item.querySelector(selector)\`; \`:scope\` means the item itself. "Read" is what to take: \`text\` = textContent, \`html\` = innerHTML, anything else is that attribute. Auto-generated class names were left out on purpose because they change between builds.`, "");
+    if (bp.collections.length) L.push("## Repeating items", "");
+    for (const c of bp.collections) {
+      L.push(`### ${c.name}: ${c.count} on the page`, "");
+      L.push(`- Each item: ${code(c.item)}`, "");
+      if (c.fields.length) {
+        L.push("| Field | Type | Selector inside item | Read | Examples |", "| --- | --- | --- | --- | --- |");
+        for (const f of c.fields) L.push(`| ${cell(f.name)} | ${f.type} | ${cell(code(f.selector))} | ${f.read} | ${cell(f.examples.map((e) => `"${e}"`).join(", "))} |`);
         L.push("");
       }
-      L.push("```js");
-      L.push(g.extract);
-      L.push("```");
+      if (c.extract) L.push("```js", c.extract, "```", "");
+      if (c.itemHtml) L.push("HTML of the first item:", "", "```html", c.itemHtml, "```", "");
+      if (c.rows?.length) L.push(`Data (${c.rows.length} of ${c.count} rows):`, "", "```json", JSON.stringify(c.rows, null, 1), "```", "");
+    }
+    if (bp.values.length) {
+      L.push("## Single values", "", "| Name | Type | Selector | Read | Value now |", "| --- | --- | --- | --- | --- |");
+      for (const v of bp.values) L.push(`| ${cell(v.name)} | ${v.type} | ${cell(code(v.selector))} | ${v.read} | ${cell(norm(v.value, 120))} |`);
       L.push("");
     }
-    if (bp.tables.length) {
-      L.push("## Tables");
-      L.push("");
+    if (bp.extractAll && (bp.collections.length + bp.values.length > 1)) L.push("## Everything at once", "", "```js", bp.extractAll, "```", "");
+    if (bp.tables?.length) {
+      L.push("## Tables", "");
       for (const t of bp.tables) {
         L.push(`- ${code(t.selector)}${t.caption ? ` "${t.caption}"` : ""}: ${t.rows} rows. Rows: ${code(t.rowSelector)}, cells: ${code(t.cellSelector)}`);
         if (t.columns.length) L.push(`  - Columns: ${t.columns.map((c, i) => `${i + 1}. ${c || "(blank)"}`).join(" · ")}`);
@@ -671,257 +723,744 @@
       }
       L.push("");
     }
-    L.push("## Pagination and loading more");
-    L.push("");
-    if (bp.pagination.length) for (const x of bp.pagination) L.push(`- ${x.kind}: ${code(x.selector)}${x.text ? ` "${x.text}"` : ""}${x.href ? ` → ${x.href}` : ""}`);
-    else L.push(`- No next-page link or load-more button found.${p.scrollHeight > innerHeight * 3 ? " The page is long, so it may load more items as you scroll (infinite scroll)." : ""}`);
-    L.push("");
-    const d = bp.data;
-    L.push("## Data already in the page (often easier than scraping HTML)");
-    L.push("");
-    if (!d.jsonLd.length && !d.scripts.length && !d.apis.length && !d.microdata.length) L.push("- None found.");
-    for (const j of d.jsonLd) {
-      L.push(`- JSON-LD ${code(j.type)} in ${code('script[type="application/ld+json"]')}. Keys: ${j.keys.join(", ")}`);
-      if (j.sample) L.push(`  - Sample: ${code(j.sample)}`);
-    }
-    if (d.microdata.length) L.push(`- Microdata (itemprop attributes): ${d.microdata.join(", ")}`);
-    for (const s of d.scripts) L.push(`- ${s.what}: ${code(s.selector)}${s.keys.length ? `. Keys: ${s.keys.join(", ")}` : ""} (${s.size.toLocaleString()} chars)`);
-    if (d.apis.length) {
-      L.push("- API calls the page made (fetch/XHR), which may return the same data as JSON:");
-      for (const a of d.apis) L.push(`  - ${a.url}${a.query.length ? ` (params: ${a.query.join(", ")})` : ""}${a.sameSite ? "" : " (other site)"}`);
-    }
-    L.push("");
-    L.push("## Layout");
-    L.push("");
-    if (bp.landmarks.length) {
-      L.push("| Region | Selector | Heading or label | Size | Links |");
-      L.push("| --- | --- | --- | --- | --- |");
-      for (const r of bp.landmarks) L.push(`| ${r.region} | ${cell(code(r.selector))} | ${cell(r.heading || r.label)} | ${r.size} | ${r.links} |`);
-    } else L.push("No landmark elements (header, nav, main, footer, section). The page is built from plain divs, so use the item selectors above.");
-    L.push("");
-    if (bp.headings.length) {
-      L.push("## Headings");
+    if (bp.pagination) {
+      L.push("## Pagination and loading more", "");
+      if (bp.pagination.length) for (const x of bp.pagination) L.push(`- ${x.kind}: ${code(x.selector)}${x.text ? ` "${x.text}"` : ""}${x.href ? ` → ${x.href}` : ""}`);
+      else L.push(`- No next-page link or load-more button found.${p.scrollHeight > p.innerHeight * 3 ? " The page is long, so it may load more as you scroll." : ""}`);
       L.push("");
+    }
+    const d = bp.data;
+    if (d) {
+      L.push("## Data already in the page (often easier than scraping HTML)", "");
+      if (!d.jsonLd.length && !d.scripts.length && !d.apis.length && !d.microdata.length) L.push("- None found.");
+      for (const j of d.jsonLd) {
+        L.push(`- JSON-LD ${code(j.type)} in ${code('script[type="application/ld+json"]')}. Keys: ${j.keys.join(", ")}`);
+        if (j.sample) L.push(`  - Sample: ${code(j.sample)}`);
+      }
+      if (d.microdata.length) L.push(`- Microdata (itemprop attributes): ${d.microdata.join(", ")}`);
+      for (const s of d.scripts) L.push(`- ${s.what}: ${code(s.selector)}${s.keys.length ? `. Keys: ${s.keys.join(", ")}` : ""} (${s.size.toLocaleString()} chars)`);
+      if (d.apis.length) {
+        L.push("- API calls the page made (fetch/XHR), which may return the same data as JSON:");
+        for (const a of d.apis) L.push(`  - ${a.url}${a.query.length ? ` (params: ${a.query.join(", ")})` : ""}${a.sameSite ? "" : " (other site)"}`);
+      }
+      L.push("");
+    }
+    if (bp.layout) {
+      L.push("## Layout", "");
+      if (bp.layout.length) {
+        L.push("| Region | Selector | Heading or label | Size | Links |", "| --- | --- | --- | --- | --- |");
+        for (const r of bp.layout) L.push(`| ${r.region} | ${cell(code(r.selector))} | ${cell(r.heading || r.label)} | ${r.size} | ${r.links} |`);
+      } else L.push("No landmark elements (header, nav, main, footer, section): the page is plain divs.");
+      L.push("");
+    }
+    if (bp.headings?.length) {
+      L.push("## Headings", "");
       for (const x of bp.headings) L.push(`${"  ".repeat(x.level - 1)}- h${x.level} ${x.text} ${code(x.selector)}`);
       L.push("");
     }
-    if (bp.forms.length) {
-      L.push("## Forms and inputs");
-      L.push("");
+    if (bp.forms?.length) {
+      L.push("## Forms and inputs", "");
       for (const f of bp.forms) {
         L.push(`- ${code(f.selector)}${f.method ? ` ${f.method}` : ""}${f.action ? ` → ${f.action}` : ""}`);
         for (const x of f.fields) L.push(`  - ${code(x.selector)} ${x.type}${x.label ? ` "${x.label}"` : ""}${x.required ? " (required)" : ""}`);
       }
       L.push("");
     }
-    L.push(`Media: ${bp.media.images} images, ${bp.media.videos} videos${bp.media.iframes.length ? `, iframes: ${bp.media.iframes.join(", ")}` : ""}.`);
     return `${L.join("\n").replace(/\n{3,}/g, "\n\n")}\n`;
   };
 
   // ---------------------------------------------------------- panel
+  const PREFS_KEY = "simpl_blueprint_prefs";
+  const DEFAULT_PREFS = {
+    goal: "", examples: 3, rows: 20, presence: 40, hidden: false, dataAttrs: false,
+    inc: { code: true, html: true, rows: true, layout: true, headings: false, tables: true, forms: true, pagination: true, data: true }
+  };
   const ICON = '<svg viewBox="0 0 24 24" width="16" height="16"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 9v12M13 13h5M13 17h3"/></svg>';
-  const start = async (options = {}) => {
-    let bp = null;
-    let root = document.body;
-    let view = "summary";
-    let picking = false;
+
+  const start = async () => {
+    let prefs = structuredClone(DEFAULT_PREFS);
+    try {
+      const saved = (await chrome.storage.local.get(PREFS_KEY))[PREFS_KEY];
+      if (saved) prefs = { ...prefs, ...saved, inc: { ...prefs.inc, ...(saved.inc || {}) } };
+    } catch {
+      // keep defaults
+    }
+    const savePrefs = () => {
+      try {
+        chrome.storage.local.set({ [PREFS_KEY]: prefs });
+      } catch {
+        // ignore
+      }
+    };
+
+    const sets = [];
+    const singles = [];
+    let nextId = 1;
+    let tab = "build";
+    let outView = "markdown";
+    let csvSet = 0;
+    let picking = true;
+    let suggestions = null;
+
     const ui = panel({
       tool: "blueprint",
       title: "Page blueprint",
-      subtitle: "Layout, repeating items and selectors, ready for AI",
+      subtitle: "Click what you want to scrape",
       iconSvg: ICON,
-      width: 540,
+      width: 460,
       css: `
-        .views { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
-        .out { width: 100%; min-height: 50vh; font: 11.5px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre; }
-        .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
-        .kpi { padding: 7px 9px; border-radius: 10px; background: var(--surface-2); }
-        .kpi b { display: block; font-size: 16px; } .kpi span { color: var(--muted); font-size: 11px; }
-        .group { border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; margin: 8px 0; cursor: default; }
-        .group:hover { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
-        .ghead { display: flex; align-items: center; gap: 8px; }
-        .ghead strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .gsel { font: 11px/1.4 ui-monospace, Menlo, Consolas, monospace; color: var(--muted); word-break: break-all; margin: 4px 0 6px; }
-        .fields { display: grid; grid-template-columns: auto auto 1fr; gap: 3px 8px; font-size: 11.5px; align-items: baseline; }
-        .ft { padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; background: var(--hover); color: var(--ink-2); justify-self: start; }
-        .ft.price { background: rgba(34,197,94,.16); color: #15803d; } .ft.link { background: rgba(56,163,209,.16); color: #0369a1; }
-        .ft.image { background: rgba(236,72,153,.14); color: #be185d; } .ft.date { background: rgba(249,115,22,.15); color: #c2410c; }
-        .ft.title { background: rgba(139,92,246,.15); color: #6d28d9; } .ft.rating { background: rgba(234,179,8,.18); color: #a16207; }
-        .fn { font-weight: 600; } .fx { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .sec { margin: 12px 0 4px; font-weight: 650; font-size: 12px; color: var(--ink-2); }
-        .note { font-size: 11.5px; color: var(--muted); margin: 3px 0; word-break: break-word; }
-        .scope { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 11.5px; color: var(--muted); }
-        .scope code { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+        .tabs { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+        .tools { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+        .help { font-size: 12px; color: var(--muted); background: var(--surface-2); border-radius: 12px; padding: 10px 12px; line-height: 1.5; }
+        .help b { color: var(--ink-2); }
+        .sugg { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 8px 0; font-size: 11.5px; color: var(--muted); }
+        .sugg button { min-height: 26px; font-size: 11.5px; padding: 0 9px; }
+        .set { border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 12px; padding: 8px 9px; margin: 8px 0; }
+        .shead { display: flex; align-items: center; gap: 5px; }
+        .shead input.nm { font-weight: 650; min-height: 28px; padding: 4px 8px; flex: 1; min-width: 0; }
+        .shead button { min-height: 26px; padding: 0 7px; font-size: 11.5px; }
+        .shead button.icon { width: 26px; padding: 0; }
+        .cnt { font-size: 11.5px; font-weight: 700; color: var(--c); white-space: nowrap; }
+        input.sel { font: 11px/1.3 ui-monospace, Menlo, Consolas, monospace; min-height: 24px; padding: 3px 7px; border-radius: 7px; color: var(--muted); }
+        .isel { display: flex; align-items: center; gap: 6px; margin: 6px 0 4px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+        .f { display: grid; grid-template-columns: minmax(0, 1fr) 92px 84px 24px; gap: 4px; align-items: center; margin-top: 6px; }
+        .f input.fn, .f select { min-height: 26px; padding: 2px 6px; font-size: 12px; border-radius: 7px; }
+        .f .x { width: 24px; min-height: 24px; padding: 0; border-color: transparent; }
+        .f .meta { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; align-items: center; }
+        .ex { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .actions { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+        .actions button { min-height: 26px; font-size: 11.5px; padding: 0 9px; }
+        .prev { overflow: auto; max-height: 180px; margin-top: 6px; border: 1px solid var(--line); border-radius: 8px; }
+        .prev table { border-collapse: collapse; font-size: 11px; min-width: 100%; }
+        .prev th, .prev td { border-bottom: 1px solid var(--line); padding: 3px 6px; text-align: left; max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .prev th { position: sticky; top: 0; background: var(--surface-2); }
+        details.opts { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+        details.opts summary { cursor: pointer; font-weight: 650; color: var(--ink-2); font-size: 12.5px; }
+        .og { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+        .og label.row { margin: 3px 0; font-size: 12px; }
+        .sub { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 10px 0 2px; }
+        .out { width: 100%; min-height: 46vh; font: 11.5px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre; }
+        .layer { position: fixed; inset: 0; pointer-events: none; }
+        .ib { position: fixed; box-sizing: border-box; border: 1.5px dashed var(--c); border-radius: 6px; }
+        .fb { position: fixed; box-sizing: border-box; border: 2px solid var(--c); border-radius: 4px; background: color-mix(in srgb, var(--c) 16%, transparent); }
+        .fb span { position: absolute; left: -2px; top: -17px; font: 700 10px/1 Inter, system-ui, sans-serif; color: #fff; background: var(--c); border-radius: 4px; padding: 2px 4px; white-space: nowrap; }
       `,
       onClose: () => cleanup()
     });
-    const hl = highlighter(ui.shadow);
+    const layer = h("div", { class: "layer" });
+    ui.shadow.insertBefore(layer, ui.root);
+    const hl = highlighter(ui.shadow, { color: "#8b5cf6" });
+
+    // -------------------------------------------------------- model
+    const itemsOf = (set) => queryAll(set.itemSel);
+    const valuesOf = (set, f) => itemsOf(set).slice(0, 40).map((it) => readVal(findIn(it, f.sel), f.read));
+    const retype = (set, f) => {
+      const values = set ? valuesOf(set, f).filter(Boolean) : [readVal(document.querySelector(f.sel), f.read)];
+      const el = f.el;
+      f.type = typeOf({ attr: f.read, values, tags: el ? [el.localName] : [], hint: el ? hintOf(el) : "" });
+    };
+    const takenNames = (list) => new Set(list.map((f) => f.name));
+    const addField = (set, el, read = defaultRead(el), item = null) => {
+      const it = item || itemsOf(set).find((x) => x === el || x.contains(el));
+      if (!it) return null;
+      const sel = relSelector(it, el);
+      if (set.fields.some((f) => f.sel === sel && f.read === read)) return null;
+      const f = { sel, read, el, reads: readsFor(el), name: "", type: "text" };
+      retype(set, f);
+      f.name = fieldName(el, read, f.type, takenNames(set.fields));
+      set.fields.push(f);
+      // Text inside a link: take the link too.
+      const link = el.closest("a[href]");
+      if (read === "text" && link && it.contains(link) && !/^(#|javascript:)/i.test(link.getAttribute("href"))) {
+        const lsel = relSelector(it, link);
+        if (!set.fields.some((x) => x.sel === lsel && x.read === "href")) {
+          const lf = { sel: lsel, read: "href", el: link, reads: readsFor(link), name: "", type: "link" };
+          // Links that always end in the same word (/stargazers, /reviews) name both fields.
+          const words = valuesOf(set, lf).map((v) => {
+            try {
+              return new URL(v).pathname.split("/").filter(Boolean).pop() || "";
+            } catch {
+              return "";
+            }
+          });
+          const word = words.length > 1 && words.every((w) => w === words[0]) && /^[a-z][a-z-]{2,20}$/i.test(words[0]) ? camel(words[0].toLowerCase()) : "";
+          if (word && ["text", "count", "number", "label"].includes(f.name.replace(/\d+$/, "")) && !takenNames(set.fields).has(word)) f.name = word;
+          const taken = takenNames(set.fields);
+          lf.name = taken.has(`${f.name}Url`) ? fieldName(null, "href", "link", taken) : `${f.name}Url`;
+          set.fields.push(lf);
+        }
+      }
+      return f;
+    };
+    const addAllFields = (set) => {
+      const items = itemsOf(set);
+      let added = 0;
+      for (const d of discover(items, prefs)) {
+        if (set.fields.some((f) => f.sel === d.sel && f.read === d.read)) continue;
+        const f = { sel: d.sel, read: d.read, el: d.el, reads: readsFor(d.el), name: "", type: "text" };
+        f.type = typeOf({ attr: d.read, values: d.values, tags: d.tags, hint: d.hint });
+        f.name = fieldName(d.el, d.read, f.type, takenNames(set.fields));
+        set.fields.push(f);
+        added++;
+      }
+      return added;
+    };
+    const setLabel = (items) => {
+      const it = items[0];
+      const src = `${typeof it.className === "string" ? it.className : ""} ${it.getAttribute("itemtype") || ""} ${it.getAttribute("data-testid") || ""}`.toLowerCase();
+      const word = ITEM_WORDS.find((w) => src.includes(w));
+      if (word) return `${word[0].toUpperCase()}${word.slice(1)}s`;
+      return { li: "List items", a: "Links", article: "Articles", tr: "Rows", img: "Images" }[it.localName] || "Items";
+    };
+    const newSet = (levels, level) => {
+      const l = levels[level];
+      const items = queryAll(l.itemSel);
+      const names = new Set(sets.map((s) => s.name));
+      let name = setLabel(items);
+      for (let i = 2; names.has(name); i++) name = `${setLabel(items)} ${i}`;
+      const set = { id: nextId++, name, color: COLORS[(nextId - 2) % COLORS.length], itemSel: l.itemSel, levels, level, fields: [], preview: false };
+      sets.push(set);
+      return set;
+    };
+    const changeLevel = (set, dir) => {
+      const next = set.level + dir;
+      if (next < 0 || next >= set.levels.length) return;
+      const l = set.levels[next];
+      const items = queryAll(l.itemSel);
+      const kept = [];
+      for (const f of set.fields) {
+        const it = items.find((x) => x === f.el || x.contains(f.el));
+        if (!it) continue;
+        f.sel = relSelector(it, f.el);
+        kept.push(f);
+      }
+      set.level = next;
+      set.itemSel = l.itemSel;
+      set.fields = kept;
+      for (const f of set.fields) retype(set, f);
+    };
+    const fieldAt = (el) => {
+      for (const set of sets) {
+        for (const it of itemsOf(set)) {
+          if (it !== el && !it.contains(el)) continue;
+          const i = set.fields.findIndex((f) => findIn(it, f.sel) === el);
+          if (i >= 0) return { set, i };
+        }
+      }
+      const s = singles.findIndex((f) => f.el === el || document.querySelector(f.sel) === el);
+      return s >= 0 ? { set: null, i: s } : null;
+    };
+    // Icons and empty wrappers aren't useful on their own: take the nearest thing with content.
+    const normalizeTarget = (el) => {
+      const svg = el.closest("svg");
+      if (svg && svg.parentElement) el = svg.parentElement;
+      for (let i = 0; i < 3 && el.parentElement && el.parentElement !== document.body; i++) {
+        if ((el.textContent || "").trim() || /^(img|video|audio|picture|input|textarea|select|meta|time|data)$/.test(el.localName) || el.getAttribute("aria-label") || el.getAttribute("title")) break;
+        el = el.parentElement;
+      }
+      return el;
+    };
+    const pick = (el, { single = false } = {}) => {
+      const existing = fieldAt(el);
+      if (existing) {
+        if (existing.set) existing.set.fields.splice(existing.i, 1);
+        else singles.splice(existing.i, 1);
+        return "Removed";
+      }
+      if (!single) {
+        for (const set of sets) {
+          const it = itemsOf(set).find((x) => x === el || x.contains(el));
+          if (!it) continue;
+          if (it === el) {
+            const n = addAllFields(set);
+            return `Added ${n} field${n === 1 ? "" : "s"} to ${set.name}`;
+          }
+          const f = addField(set, el, defaultRead(el), it);
+          return f ? `Added ${f.name} to ${set.name}` : "Already picked";
+        }
+        const levels = levelsFor(el);
+        if (levels.length) {
+          const set = newSet(levels, bestLevel(levels));
+          const it = queryAll(set.itemSel).find((x) => x === el || x.contains(el));
+          if (it === el) addAllFields(set);
+          else addField(set, el, defaultRead(el), it);
+          return `Found ${queryAll(set.itemSel).length} like this`;
+        }
+      }
+      const read = defaultRead(el);
+      const f = { sel: uniqueSelector(el), read, el, reads: readsFor(el), name: "", type: "text" };
+      retype(null, f);
+      f.name = fieldName(el, read, f.type, takenNames(singles));
+      singles.push(f);
+      return "Added a single value";
+    };
+
+    // -------------------------------------------------------- blueprint
+    const autoSets = () => {
+      if (!suggestions) suggestions = findGroups(document.body).slice(0, 6).map((g) => {
+        const { part } = itemPartOf(g.items[0], g.items);
+        const scoped = `${uniqueSelector(g.container)} > ${part}`;
+        const itemSel = queryAll(part).length === g.items.length ? part : scoped;
+        return { itemSel, count: queryAll(itemSel).length, label: setLabel(g.items), inChrome: g.inChrome };
+      }).filter((s) => s.count >= 2);
+      return suggestions;
+    };
+    const addSuggestion = (s) => {
+      if (sets.some((x) => x.itemSel === s.itemSel)) return null;
+      const set = newSet([{ itemSel: s.itemSel, count: s.count, depth: 0, how: "auto" }], 0);
+      set.name = sets.filter((x) => x.name.startsWith(s.label)).length > 1 ? `${s.label} ${sets.length}` : s.label;
+      addAllFields(set);
+      return set;
+    };
+    const build = () => {
+      const picked = sets.length + singles.length > 0;
+      let useSets = sets;
+      if (!picked) {
+        const tmp = [];
+        for (const s of autoSets().filter((x) => !x.inChrome).slice(0, 3)) {
+          const set = { name: s.label, itemSel: s.itemSel, fields: [] };
+          const items = queryAll(s.itemSel);
+          for (const d of discover(items, prefs)) {
+            const type = typeOf({ attr: d.read, values: d.values, tags: d.tags, hint: d.hint });
+            set.fields.push({ sel: d.sel, read: d.read, el: d.el, type, name: fieldName(d.el, d.read, type, takenNames(set.fields)) });
+          }
+          tmp.push(set);
+        }
+        useSets = tmp;
+      }
+      const collections = useSets.map((set) => {
+        const items = queryAll(set.itemSel);
+        const n = prefs.examples;
+        const fields = set.fields.map((f) => ({
+          name: f.name, type: f.type, selector: f.sel, read: f.read,
+          found: `${items.filter((it) => findIn(it, f.sel)).length}/${items.length}`,
+          examples: [...new Set(items.slice(0, 30).map((it) => norm(readVal(findIn(it, f.sel), f.read), 90)).filter(Boolean))].slice(0, n)
+        }));
+        const col = { name: set.name, count: items.length, item: set.itemSel, fields };
+        const region = items[0]?.closest("nav, header, footer, aside, main, [role=main], [role=navigation]");
+        col.region = region ? (region.localName === "main" || region.getAttribute("role") === "main" ? "main" : region.localName === "nav" ? "navigation" : region.localName) : "page";
+        if (prefs.inc.code && fields.length) col.extract = codeFor(col);
+        if (prefs.inc.html) col.itemHtml = cleanHtml(items[0]);
+        if (prefs.inc.rows && prefs.rows) col.rows = items.slice(0, prefs.rows === "all" ? items.length : prefs.rows).map((it) => Object.fromEntries(set.fields.map((f) => [f.name, readVal(findIn(it, f.sel), f.read)])));
+        return col;
+      });
+      const values = singles.map((f) => ({ name: f.name, type: f.type, selector: f.sel, read: f.read, value: readVal(document.querySelector(f.sel), f.read) }));
+      const bp = {
+        page: {
+          url: location.href, title: document.title, lang: document.documentElement.lang || "",
+          description: norm(document.querySelector('meta[name="description"]')?.content || "", 200),
+          viewport: `${innerWidth}×${innerHeight}`, innerHeight, scrollHeight: document.documentElement.scrollHeight, scannedAt: new Date().toISOString()
+        },
+        goal: prefs.goal.trim(),
+        picked,
+        collections,
+        values
+      };
+      const inc = prefs.inc;
+      const data = builtInData();
+      if (inc.data) bp.data = data;
+      if (inc.layout) bp.layout = landmarks(document.body);
+      if (inc.headings) bp.headings = headings(document.body);
+      if (inc.tables) bp.tables = tables(document.body);
+      if (inc.forms) bp.forms = forms(document.body);
+      if (inc.pagination) bp.pagination = pagination(document.body).map(({ _el, ...rest }) => rest);
+      bp.page.kind = pageKind({ data, groups: collections });
+      if (inc.code && collections.length + values.length) bp.extractAll = codeAll(bp);
+      return bp;
+    };
+
+    // -------------------------------------------------------- overlay
+    let raf = 0;
+    const drawSoon = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(draw);
+    };
+    const onScreen = (r) => r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && r.width + r.height > 0;
+    function draw() {
+      layer.textContent = "";
+      let boxes = 0;
+      const box = (cls, r, color, label) => {
+        if (boxes > 600 || !onScreen(r)) return;
+        boxes++;
+        const b = h("div", { class: cls, style: { left: `${r.left - 2}px`, top: `${r.top - 2}px`, width: `${r.width + 4}px`, height: `${r.height + 4}px` } });
+        b.style.setProperty("--c", color);
+        if (label) b.append(h("span", { text: label }));
+        layer.append(b);
+      };
+      for (const set of sets) {
+        const items = itemsOf(set);
+        items.forEach((it, idx) => {
+          const r = it.getBoundingClientRect();
+          if (!onScreen(r)) return;
+          box("ib", r, set.color);
+          const byEl = new Map();
+          for (const f of set.fields) {
+            const el = findIn(it, f.sel);
+            if (el && el !== it) byEl.set(el, [...(byEl.get(el) || []), f.name]);
+          }
+          for (const [el, names] of byEl) box("fb", el.getBoundingClientRect(), set.color, idx === 0 || boxes < 40 ? names.join(" + ") : "");
+        });
+      }
+      for (const f of singles) {
+        const el = document.querySelector(f.sel);
+        if (el) box("fb", el.getBoundingClientRect(), "#0ea5e9", f.name);
+      }
+    }
+
+    // -------------------------------------------------------- UI
     const seg = h("div", { class: "seg" });
-    const views = { summary: "Summary", markdown: "Markdown", json: "JSON" };
-    const segBtns = Object.entries(views).map(([k, label]) => {
-      const b = h("button", { type: "button", text: label, "data-view": k });
+    const tabBtns = [["build", "Build"], ["output", "Output"]].map(([k, label]) => {
+      const b = h("button", { type: "button", text: label, "data-tab": k });
       b.addEventListener("click", () => {
-        view = k;
+        tab = k;
         render();
       });
       seg.append(b);
       return b;
     });
-    const rescan = h("button", { type: "button", class: "ghost", html: `${icon("rotate")} Rescan`, title: "Scan again (after scrolling or loading more)" });
-    const scopeRow = h("div", { class: "scope", hidden: true });
+    const pickBtn = h("button", { type: "button", "data-act": "pick" });
     const content = h("div");
-    ui.body.append(h("div", { class: "views" }, seg, rescan), scopeRow, content);
+    ui.body.append(h("div", { class: "tabs" }, seg, pickBtn), content);
     const stats = h("span", { class: "grow small muted" });
-    const pickBtn = h("button", { type: "button", html: `${icon("cursor")} Pick area`, title: "Click part of the page to blueprint just that part" });
-    const dlBtn = h("button", { type: "button", html: `${icon("download")} Save` , title: "Download the blueprint (.md, or .json from the JSON view)" });
+    const dlBtn = h("button", { type: "button", html: `${icon("download")} Save`, title: "Download the blueprint" });
     const jsonBtn = h("button", { type: "button", html: `${icon("copy")} JSON` });
     const copyBtn = h("button", { type: "button", class: "primary", html: `${icon("sparkle")} Copy for AI` });
     ui.foot.hidden = false;
-    ui.foot.append(stats, pickBtn, dlBtn, jsonBtn, copyBtn);
+    ui.foot.append(stats, dlBtn, jsonBtn, copyBtn);
 
-    const typeChip = (t) => h("span", { class: `ft ${t.replace(/[^a-z-]/g, "")}`, text: t });
-    const renderSummary = () => {
+    const select = (options, value, onChange, attrs = {}) => {
+      const s = h("select", attrs);
+      for (const o of options) {
+        const [v, label] = Array.isArray(o) ? o : [o, o];
+        s.append(h("option", { value: String(v), text: label, selected: String(v) === String(value) }));
+      }
+      s.addEventListener("change", () => onChange(s.value));
+      return s;
+    };
+    const check = (label, get, set) => {
+      const b = h("input", { type: "checkbox", checked: get() });
+      b.addEventListener("change", () => {
+        set(b.checked);
+        savePrefs();
+      });
+      return h("label", { class: "row" }, b, label);
+    };
+
+    const fieldRow = (set, f, list) => {
+      const nameIn = h("input", { type: "text", class: "fn", value: f.name, "aria-label": "Field name" });
+      nameIn.addEventListener("change", () => {
+        f.name = nameIn.value.trim().replace(/\s+/g, "_") || f.name;
+        nameIn.value = f.name;
+        drawSoon();
+      });
+      const typeSel = select(TYPES, f.type, (v) => {
+        f.type = v;
+      }, { "aria-label": "Type" });
+      const reads = f.reads || [f.read];
+      const readSel = select(reads.includes(f.read) ? reads : [f.read, ...reads], f.read, (v) => {
+        f.read = v;
+        retype(set, f);
+        render();
+      }, { "aria-label": "What to read" });
+      const x = h("button", { type: "button", class: "x", title: "Remove", html: icon("close", 13) });
+      x.addEventListener("click", () => {
+        list.splice(list.indexOf(f), 1);
+        render();
+      });
+      const selIn = h("input", { type: "text", class: "sel", value: f.sel, title: "Selector (edit to change)", spellcheck: "false" });
+      selIn.addEventListener("change", () => {
+        f.sel = selIn.value.trim() || f.sel;
+        const el = set ? findIn(itemsOf(set)[0], f.sel) : document.querySelector(f.sel);
+        if (el) {
+          f.el = el;
+          f.reads = readsFor(el);
+        }
+        retype(set, f);
+        render();
+      });
+      const first = set ? valuesOf(set, f).find(Boolean) : readVal(document.querySelector(f.sel), f.read);
+      return h("div", { class: "f", "data-field": f.name }, nameIn, typeSel, readSel, x,
+        h("div", { class: "meta" }, selIn, h("span", { class: "ex", text: first ? `“${norm(first, 80)}”` : "(empty)", title: first || "" })));
+    };
+
+    const setCard = (set) => {
+      const items = itemsOf(set);
+      const card = h("div", { class: "set", "data-set": set.id });
+      card.style.setProperty("--c", set.color);
+      const nm = h("input", { type: "text", class: "nm", value: set.name, "aria-label": "Name" });
+      nm.addEventListener("change", () => {
+        set.name = nm.value.trim() || set.name;
+      });
+      const smaller = h("button", { type: "button", class: "icon", title: "Smaller items", html: icon("minus", 13), disabled: set.level <= 0 });
+      const bigger = h("button", { type: "button", class: "icon", title: "Bigger items", html: icon("plus", 13), disabled: set.level >= set.levels.length - 1 });
+      smaller.addEventListener("click", () => {
+        changeLevel(set, -1);
+        render();
+      });
+      bigger.addEventListener("click", () => {
+        changeLevel(set, 1);
+        render();
+      });
+      const del = h("button", { type: "button", class: "icon", title: "Remove this set", html: icon("trash", 13) });
+      del.addEventListener("click", () => {
+        sets.splice(sets.indexOf(set), 1);
+        render();
+      });
+      card.append(h("div", { class: "shead" }, nm, h("span", { class: "cnt", text: `${items.length} found` }), smaller, bigger, del));
+      const itemIn = h("input", { type: "text", class: "sel", value: set.itemSel, spellcheck: "false", title: "Selector for each item (edit to change)" });
+      itemIn.addEventListener("change", () => {
+        const v = itemIn.value.trim();
+        if (v && queryAll(v).length) {
+          set.itemSel = v;
+          set.levels = [...set.levels, { itemSel: v, count: queryAll(v).length, depth: 99, how: "custom" }];
+          set.level = set.levels.length - 1;
+          for (const f of set.fields) retype(set, f);
+        } else toast("That selector finds nothing on this page");
+        render();
+      });
+      card.append(h("div", { class: "isel" }, h("span", { text: "Each item" }), itemIn));
+      for (const f of set.fields) card.append(fieldRow(set, f, set.fields));
+      if (!set.fields.length) card.append(h("div", { class: "ex", text: "Click inside one of the outlined items to add fields." }));
+      const all = h("button", { type: "button", html: `${icon("sparkle", 13)} Find all fields` });
+      all.addEventListener("click", () => {
+        const n = addAllFields(set);
+        toast(n ? `Added ${n} field${n === 1 ? "" : "s"}` : "No more fields found");
+        render();
+      });
+      const prevBtn = h("button", { type: "button", class: set.preview ? "on" : "", text: "Preview data" });
+      prevBtn.addEventListener("click", () => {
+        set.preview = !set.preview;
+        render();
+      });
+      const show = h("button", { type: "button", text: "Show" });
+      show.addEventListener("click", () => items[0]?.scrollIntoView({ block: "center", behavior: "smooth" }));
+      const codeBtn = h("button", { type: "button", html: `${icon("copy", 13)} Code` });
+      codeBtn.addEventListener("click", async () => {
+        const col = build().collections.find((c) => c.name === set.name);
+        toast((await copy(codeFor(col))) ? "Extraction code copied" : "Couldn't copy");
+      });
+      card.append(h("div", { class: "actions" }, all, prevBtn, show, codeBtn));
+      if (set.preview && set.fields.length) {
+        const t = h("table");
+        t.append(h("tr", {}, set.fields.map((f) => h("th", { text: f.name }))));
+        for (const it of items.slice(0, 8)) t.append(h("tr", {}, set.fields.map((f) => h("td", { text: readVal(findIn(it, f.sel), f.read), title: readVal(findIn(it, f.sel), f.read) }))));
+        card.append(h("div", { class: "prev" }, t));
+      }
+      return card;
+    };
+
+    const optionsBox = () => {
+      const d = h("details", { class: "opts", open: Boolean(prefs.__open) });
+      d.addEventListener("toggle", () => {
+        prefs.__open = d.open;
+        savePrefs();
+      });
+      const goal = h("textarea", { placeholder: "What should the AI build? e.g. \"A Chrome extension that saves every product's name and price to a CSV each day\"", rows: 2 });
+      goal.value = prefs.goal;
+      goal.addEventListener("change", () => {
+        prefs.goal = goal.value;
+        savePrefs();
+      });
+      const inc = (label, key) => check(label, () => prefs.inc[key], (v) => {
+        prefs.inc[key] = v;
+      });
+      d.append(h("summary", { text: "Options" }),
+        h("div", { class: "field" }, h("span", { text: "Your goal (goes at the top for the AI)" }), goal),
+        h("div", { class: "sub", text: "Put in the blueprint" }),
+        h("div", { class: "og" }, inc("Extraction code", "code"), inc("HTML of one item", "html"), inc("Real data rows", "rows"), inc("Built-in data and APIs", "data"),
+          inc("Pagination", "pagination"), inc("Page layout", "layout"), inc("Tables", "tables"), inc("Forms", "forms"), inc("Headings", "headings")),
+        h("div", { class: "grid2" },
+          h("label", { class: "field" }, h("span", { text: "Examples per field" }), select([1, 3, 5, 10], prefs.examples, (v) => {
+            prefs.examples = Number(v);
+            savePrefs();
+          })),
+          h("label", { class: "field" }, h("span", { text: "Data rows" }), select([[5, "5"], [20, "20"], [100, "100"], ["all", "All"]], prefs.rows, (v) => {
+            prefs.rows = v === "all" ? "all" : Number(v);
+            savePrefs();
+          }))),
+        h("div", { class: "sub", text: "Find all fields" }),
+        h("div", { class: "og" },
+          check("Hidden elements", () => prefs.hidden, (v) => {
+            prefs.hidden = v;
+          }),
+          check("data-* attributes", () => prefs.dataAttrs, (v) => {
+            prefs.dataAttrs = v;
+          })),
+        h("label", { class: "field" }, h("span", { text: "A field must be in at least" }), select([[20, "20% of items"], [40, "40% of items"], [60, "60% of items"], [80, "80% of items"], [100, "every item"]], prefs.presence, (v) => {
+          prefs.presence = Number(v);
+          savePrefs();
+        })));
+      return d;
+    };
+
+    const renderBuild = () => {
       content.textContent = "";
-      const n = (v, k) => h("div", { class: "kpi" }, h("b", { text: String(v) }), h("span", { text: k }));
-      content.append(h("div", { class: "kpis" }, n(bp.groups.length, "item groups"), n(bp.tables.length, "tables"), n(bp.forms.length, "forms"), n(bp.data.jsonLd.length + bp.data.scripts.length, "data blocks")));
-      content.append(h("div", { class: "note", text: `Looks like: ${bp.page.kind}${bp.data.tech.length ? ` · ${bp.data.tech.join(", ")}` : ""}` }));
-      if (!bp.groups.length) content.append(h("div", { class: "empty", text: "No repeating items found. Scroll to load content, then Rescan, or Pick area." }));
-      else content.append(h("div", { class: "sec", text: "Repeating items" }));
-      for (const g of bp.groups) {
-        const fields = h("div", { class: "fields" });
-        for (const f of g.fields.slice(0, 9)) fields.append(typeChip(f.type), h("span", { class: "fn", text: f.name }), h("span", { class: "fx", text: f.examples[0] || "", title: `${f.selector} → ${f.read}` }));
-        if (g.fields.length > 9) fields.append(h("span"), h("span", { class: "muted", text: `+${g.fields.length - 9} more` }), h("span"));
-        const show = h("button", { type: "button", class: "ghost", text: "Show" });
-        const copySnip = h("button", { type: "button", class: "ghost", html: `${icon("copy")} Code`, title: "Copy JavaScript that extracts these items" });
-        const card = h("div", { class: "group" },
-          h("div", { class: "ghead" }, h("span", { class: "badge", text: g.count }), h("strong", { text: `${g.label}${g.region === "navigation" || g.region === "footer" || g.region === "header" ? ` · ${g.region}` : ""}` }), show, copySnip),
-          h("div", { class: "gsel", text: g.item }),
-          fields);
-        const light = () => {
-          const r = g._container.getBoundingClientRect();
-          hl.show(r, `${g.count} × ${g.label.toLowerCase()}`);
-        };
-        card.addEventListener("mouseenter", light);
-        card.addEventListener("mouseleave", () => hl.hide());
-        show.addEventListener("click", () => {
-          g._items[0].scrollIntoView({ block: "center", behavior: "smooth" });
-          setTimeout(light, 450);
-        });
-        copySnip.addEventListener("click", async () => toast((await copy(g.extract)) ? "Extraction code copied" : "Couldn't copy"));
+      if (!sets.length && !singles.length) {
+        content.append(h("div", { class: "help", html: "<b>Click anything you want to scrape</b>: a price, a title, a whole card. Simpl finds every item like it and outlines them. Keep clicking to add more fields, or click a picked one again to remove it.<br><b>Alt+click</b> picks just that one element. <b>Copy for AI</b> works even before you pick, using what Simpl finds on its own." }));
+      }
+      const sugg = autoSets().filter((s) => !sets.some((x) => x.itemSel === s.itemSel));
+      if (sugg.length) {
+        const row = h("div", { class: "sugg" }, h("span", { text: "Found:" }));
+        for (const s of sugg.slice(0, 5)) {
+          const b = h("button", { type: "button", "data-sugg": s.itemSel, html: `${icon("plus", 12)} ${esc(s.label)} <span class="muted">${s.count}</span>` });
+          b.addEventListener("click", () => {
+            addSuggestion(s);
+            render();
+          });
+          row.append(b);
+        }
+        content.append(row);
+      }
+      for (const set of sets) content.append(setCard(set));
+      if (singles.length) {
+        const card = h("div", { class: "set", "data-set": "singles" });
+        card.style.setProperty("--c", "#0ea5e9");
+        card.append(h("div", { class: "shead" }, h("strong", { text: "Single values", style: { flex: "1" } }), h("span", { class: "cnt", text: String(singles.length) })));
+        for (const f of singles) card.append(fieldRow(null, f, singles));
         content.append(card);
       }
-      if (bp.pagination.length) {
-        content.append(h("div", { class: "sec", text: "Pagination" }));
-        for (const x of bp.pagination) content.append(h("div", { class: "note", text: `${x.kind}: ${x.selector}${x.href ? ` → ${x.href}` : ""}` }));
-      }
-      const d = bp.data;
-      if (d.jsonLd.length || d.scripts.length || d.apis.length) {
-        content.append(h("div", { class: "sec", text: "Data already in the page" }));
-        for (const j of d.jsonLd) content.append(h("div", { class: "note", text: `JSON-LD ${j.type}: ${j.keys.slice(0, 8).join(", ")}` }));
-        for (const s of d.scripts) content.append(h("div", { class: "note", text: `${s.what} (${s.selector})` }));
-        if (d.apis.length) content.append(h("div", { class: "note", text: `${d.apis.length} API call${d.apis.length === 1 ? "" : "s"} seen, e.g. ${d.apis[0].url}` }));
-      }
-      if (bp.tables.length || bp.forms.length || bp.landmarks.length) {
-        content.append(h("div", { class: "sec", text: "Also in the blueprint" }));
-        content.append(h("div", { class: "note", text: `${bp.landmarks.length} layout regions, ${bp.headings.length} headings, ${bp.tables.length} tables, ${bp.forms.length} forms. See Markdown or JSON for every selector.` }));
-      }
-    };
-    const render = () => {
-      segBtns.forEach((b) => b.classList.toggle("on", b.dataset.view === view));
-      hl.hide();
-      if (!bp) return;
-      if (view === "summary") renderSummary();
-      else {
-        content.textContent = "";
-        const area = h("textarea", { class: "out", spellcheck: "false", readonly: true });
-        area.value = view === "json" ? toJSON(bp) : toMarkdown(bp);
-        content.append(area);
-      }
-      dlBtn.innerHTML = `${icon("download")} ${view === "json" ? ".json" : ".md"}`;
-      const tokens = Math.round(toMarkdown(bp).length / 4);
-      stats.textContent = `${bp.groups.reduce((a, g) => a + g.count, 0)} items · ~${tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tokens · ${bp.ms} ms`;
-      if (root !== document.body) {
-        scopeRow.hidden = false;
-        scopeRow.textContent = "";
-        const all = h("button", { type: "button", class: "ghost", text: "Whole page" });
-        all.addEventListener("click", () => {
-          root = document.body;
-          run();
+      if (sets.length || singles.length) {
+        const clear = h("button", { type: "button", class: "ghost danger", html: `${icon("trash", 13)} Clear all` });
+        clear.addEventListener("click", () => {
+          sets.length = 0;
+          singles.length = 0;
+          render();
         });
-        scopeRow.append(h("span", { text: "Only:" }), h("code", { text: bp.page.scope }), all);
-      } else scopeRow.hidden = true;
-    };
-    const run = () => {
-      try {
-        bp = scan(root);
-      } catch (error) {
-        content.textContent = "";
-        content.append(h("div", { class: "empty", text: `Couldn't scan this page: ${error?.message || error}` }));
-        return;
+        content.append(h("div", { class: "tools" }, clear));
       }
-      ui.host.dataset.groups = String(bp.groups.length);
-      render();
+      content.append(optionsBox());
     };
+    const renderOutput = () => {
+      content.textContent = "";
+      const bp = build();
+      const views = h("div", { class: "seg" });
+      for (const [k, label] of [["markdown", "Markdown"], ["json", "JSON"], ["csv", "CSV"]]) {
+        const b = h("button", { type: "button", text: label, "data-view": k, class: outView === k ? "on" : "" });
+        b.addEventListener("click", () => {
+          outView = k;
+          render();
+        });
+        views.append(b);
+      }
+      const top = h("div", { class: "tools" }, views);
+      if (outView === "csv" && bp.collections.length > 1) top.append(select(bp.collections.map((c, i) => [i, c.name]), csvSet, (v) => {
+        csvSet = Number(v);
+        render();
+      }));
+      const area = h("textarea", { class: "out", spellcheck: "false", readonly: true });
+      if (outView === "json") area.value = toJSON(bp);
+      else if (outView === "csv") {
+        const set = sets[csvSet] || null;
+        const col = bp.collections[csvSet] || bp.collections[0];
+        const items = col ? queryAll(col.item) : [];
+        const fields = set ? set.fields : (col?.fields || []).map((f) => ({ name: f.name, sel: f.selector, read: f.read }));
+        area.value = toCSV(items.map((it) => Object.fromEntries(fields.map((f) => [f.name, readVal(findIn(it, f.sel), f.read)])))) || "Nothing to put in a spreadsheet yet.";
+      } else area.value = toMarkdown(bp);
+      content.append(top, area);
+    };
+    function render() {
+      tabBtns.forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+      pickBtn.innerHTML = picking ? `${icon("cursor")} Picking` : `${icon("cursor")} Pick`;
+      pickBtn.classList.toggle("on", picking);
+      ui.setSubtitle(picking ? "Click what you want to scrape · Alt+click for one element" : `${location.host}`);
+      if (tab === "build") renderBuild();
+      else renderOutput();
+      dlBtn.innerHTML = `${icon("download")} ${tab === "output" && outView === "json" ? ".json" : tab === "output" && outView === "csv" ? ".csv" : ".md"}`;
+      const total = sets.reduce((a, s) => a + s.fields.length, 0) + singles.length;
+      stats.textContent = sets.length || singles.length ? `${sets.length} set${sets.length === 1 ? "" : "s"} · ${total} field${total === 1 ? "" : "s"}` : "Nothing picked yet";
+      ui.host.dataset.sets = String(sets.length);
+      drawSoon();
+    }
 
-    // Pick area: hover to highlight, click to scan just that element.
-    const pickHl = highlighter(ui.shadow, { color: "#8b5cf6" });
+    // -------------------------------------------------------- picking
     let hover = null;
+    let hoverTimer = 0;
+    const describeHover = (el) => {
+      for (const set of sets) if (itemsOf(set).some((x) => x === el || x.contains(el))) return fieldAt(el) ? "click to remove" : `add to ${set.name}`;
+      if (fieldAt(el)) return "click to remove";
+      const levels = levelsFor(el);
+      if (!levels.length) return "single value";
+      return `${levels[bestLevel(levels)].count} like this`;
+    };
     const onMove = (e) => {
       if (!picking || isOurs(e.target)) return;
-      hover = e.target instanceof Element ? e.target : null;
-      if (hover) pickHl.show(hover.getBoundingClientRect(), `${hover.localName}${classParts(hover).slice(0, 2).join("")} · click to scan`);
+      const el = e.target instanceof Element ? normalizeTarget(e.target) : null;
+      if (!el || el === hover) return;
+      hover = el;
+      const tag = `${el.localName}${classParts(el).slice(0, 1).join("")}`;
+      hl.show(el.getBoundingClientRect(), tag);
+      clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(() => {
+        if (hover === el && picking) hl.show(el.getBoundingClientRect(), `${tag} · ${e.altKey ? "single value" : describeHover(el)}`);
+      }, 90);
+    };
+    const swallow = (e) => {
+      if (picking && !isOurs(e.target)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
     };
     const onClick = (e) => {
       if (!picking || isOurs(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
-      stopPick();
-      if (hover) {
-        root = hover;
-        run();
+      const el = e.target instanceof Element ? normalizeTarget(e.target) : null;
+      if (!el || el === document.body || el === document.documentElement) return;
+      let msg;
+      try {
+        msg = pick(el, { single: e.altKey });
+      } catch (error) {
+        msg = `Couldn't pick that: ${error?.message || error}`;
       }
+      tab = "build";
+      render();
+      hover = null;
+      hl.hide();
+      toast(msg);
     };
-    const onKey = (e) => {
-      if (picking && e.key === "Escape") {
-        e.stopPropagation();
-        e.preventDefault();
-        stopPick();
-      }
+    const setPicking = (on) => {
+      picking = on;
+      if (!on) hl.hide();
+      render();
     };
-    const startPick = () => {
-      picking = true;
-      pickBtn.classList.add("on");
-      window.addEventListener("mousemove", onMove, true);
-      window.addEventListener("click", onClick, true);
-      window.addEventListener("keydown", onKey, true);
-      toast("Click the part of the page you want to blueprint");
-    };
-    function stopPick() {
-      picking = false;
-      pickBtn.classList.remove("on");
-      pickHl.hide();
+    pickBtn.addEventListener("click", () => setPicking(!picking));
+    window.addEventListener("mousemove", onMove, true);
+    window.addEventListener("click", onClick, true);
+    window.addEventListener("mousedown", swallow, true);
+    window.addEventListener("pointerdown", swallow, true);
+    window.addEventListener("mouseup", swallow, true);
+    window.addEventListener("auxclick", swallow, true);
+    window.addEventListener("scroll", drawSoon, true);
+    window.addEventListener("resize", drawSoon);
+
+    const fileBase = () => `${safeName(document.title || location.hostname, "page")} blueprint`;
+    copyBtn.addEventListener("click", async () => toast((await copy(toMarkdown(build()))) ? "Blueprint copied. Paste it into your AI chat" : "Couldn't copy"));
+    jsonBtn.addEventListener("click", async () => toast((await copy(toJSON(build()))) ? "JSON copied" : "Couldn't copy"));
+    dlBtn.addEventListener("click", () => {
+      if (tab === "output" && outView === "json") download(`${fileBase()}.json`, toJSON(build()), "application/json");
+      else if (tab === "output" && outView === "csv") download(`${fileBase()}.csv`, content.querySelector("textarea")?.value || "", "text/csv;charset=utf-8");
+      else download(`${fileBase()}.md`, toMarkdown(build()), "text/markdown;charset=utf-8");
+    });
+    let stopped = false;
+    function cleanup() {
+      if (stopped) return;
+      stopped = true;
+      cancelAnimationFrame(raf);
+      clearTimeout(hoverTimer);
       window.removeEventListener("mousemove", onMove, true);
       window.removeEventListener("click", onClick, true);
-      window.removeEventListener("keydown", onKey, true);
-    }
-    pickBtn.addEventListener("click", () => (picking ? stopPick() : startPick()));
-    rescan.addEventListener("click", run);
-    copyBtn.addEventListener("click", async () => toast((await copy(toMarkdown(bp))) ? "Blueprint copied. Paste it into your AI chat" : "Couldn't copy"));
-    jsonBtn.addEventListener("click", async () => toast((await copy(toJSON(bp))) ? "JSON copied" : "Couldn't copy"));
-    dlBtn.addEventListener("click", () => {
-      const name = `${safeName(document.title || location.hostname, "page")} blueprint`;
-      if (view === "json") download(`${name}.json`, toJSON(bp), "application/json");
-      else download(`${name}.md`, toMarkdown(bp), "text/markdown;charset=utf-8");
-    });
-    function cleanup() {
-      stopPick();
+      window.removeEventListener("mousedown", swallow, true);
+      window.removeEventListener("pointerdown", swallow, true);
+      window.removeEventListener("mouseup", swallow, true);
+      window.removeEventListener("auxclick", swallow, true);
+      window.removeEventListener("scroll", drawSoon, true);
+      window.removeEventListener("resize", drawSoon);
       globalThis.SimplTools.closed("blueprint");
     }
-    if (options.view && views[options.view]) view = options.view;
-    run();
+    render();
     return { stop: () => ui.close() };
   };
 
-  globalThis.SimplBlueprint = { scan, toMarkdown, toJSON };
+  globalThis.SimplBlueprint = { levelsFor, discover, toMarkdown, toJSON, findGroups };
   globalThis.SimplTools.register("blueprint", { start });
 })();

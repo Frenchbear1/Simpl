@@ -53,7 +53,7 @@
       keywords: "inspect font css size spacing what font",
       icon: P('<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/><path d="M11 8v6M8 11h6"/>') },
     { id: "blueprint", name: "Page blueprint", group: "Measure & inspect", run: "page", files: ["toolkit/blueprint.js"],
-      desc: "Map a page's layout, repeating items and the selector for every field, as Markdown or JSON to give an AI building a scraper.",
+      desc: "Click what you want to scrape. Simpl finds every item like it and writes up the selectors and data for an AI, as Markdown, JSON or CSV.",
       keywords: "scrape scraper structure layout selectors dom map ai extension data json schema crawl",
       icon: P('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 9v12M13 13h5M13 17h3"/>') },
     { id: "wordcount", name: "Word count", group: "Measure & inspect", run: "page", files: ["toolkit/page-text.js"],
