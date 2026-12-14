@@ -122,7 +122,7 @@ const listen = (server) => new Promise((done) => server.listen(0, "127.0.0.1", (
 // ---------------------------------------------------------------- fake YouTube
 const YT_PAGE = `<!doctype html><html><head><title>Test video - YouTube</title><script>
 window.ytcfg = { data_: { INNERTUBE_API_KEY: "k", INNERTUBE_CONTEXT: { client: { clientName: "WEB", clientVersion: "2.0" } }, INNERTUBE_CONTEXT_CLIENT_NAME: 1, INNERTUBE_CLIENT_VERSION: "2.0" } };
-var ytInitialPlayerResponse = {"videoDetails":{"title":"How wings work","author":"Flight School","lengthSeconds":"120"},"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[]}}};
+var ytInitialPlayerResponse = {"videoDetails":{"videoId":"abc123XYZ","title":"How wings work","author":"Flight School","lengthSeconds":"120"},"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[{"vssId":".en","languageCode":"en","name":{"simpleText":"English"},"baseUrl":"/api/timedtext?lang=en"},{"vssId":".es","languageCode":"es","name":{"simpleText":"Spanish"},"baseUrl":"/api/timedtext?lang=es"}],"audioTracks":[{"defaultCaptionTrackIndex":0}]}}};
 var ytInitialData = {"engagementPanels":[{"x":{"getTranscriptEndpoint":{"params":"PARAMS_EN"}}}]};
 </script></head><body><video class="html5-main-video" src="/video.mp4" muted></video><h1>How wings work</h1></body></html>`;
 const transcriptJson = (lang) => ({
@@ -139,6 +139,27 @@ const transcriptJson = (lang) => ({
     ] } } } }
   } } } } } }]
 });
+
+// YouTube's modern transcript panel (get_panel, PAmodern_transcript_view), as YouTube sent it in Dec 2026.
+const panelItem = (start, extra) => ({ macroMarkersPanelItemViewModel: { ...extra, onTap: { innertubeCommand: { watchEndpoint: { videoId: "abc123XYZ", startTimeSeconds: start } } } } });
+const panelLine = (start, text) => panelItem(start, { item: { timelineItemViewModel: { timestamp: "0:00", contentItems: [{ transcriptSegmentViewModel: { simpleText: text } }] } } });
+const panelJson = (lang) => ({
+  content: { engagementPanelSectionListRenderer: { content: { sectionListRenderer: { contents: [{ itemSectionRenderer: { contents: [
+    panelItem(0, { item: { timelineChapterViewModel: { title: "Intro" } } }),
+    panelLine(0, lang === "es" ? "Hola a todos" : "Hello everyone"),
+    panelLine(2.5, "today we talk about lift."),
+    panelLine(6, "Wings push air down.")
+  ] } }] } } } },
+  frameworkUpdates: { entityBatchUpdate: { mutations: [{ payload: { timedMarkersListSyncEntity: { sections: [{ timedSyncDataList: [
+    { videoTimeMs: "0", endTimeMs: "2500" }, { videoTimeMs: "2500", endTimeMs: "6000" }, { videoTimeMs: "6000", endTimeMs: "9000" }
+  ] }] } } }] } }
+});
+// Reads the caption track id (field 6) out of the panel's protobuf params.
+const panelLang = (params) => {
+  const raw = Buffer.from(params || "", "base64").toString("latin1");
+  const m = /\x32[\s\S](\.?[a-z]*\.?[a-z-]+)$/i.exec(raw);
+  return m ? m[1].replace(/^a?\./, "") : "en";
+};
 
 const main = async () => {
   const sitePort = await listen(site);
@@ -306,7 +327,7 @@ const main = async () => {
         await inShadow(web, "shot", "button:has-text('Full page')").click();
         const shotPage = await shotPromise;
         watch(shotPage, "shot.html");
-        await shotPage.waitForFunction(() => document.getElementById("img").naturalWidth > 0, null, { timeout: 30000 }).catch(async (e) => {
+        await shotPage.waitForFunction(() => document.getElementById("img")?.naturalWidth > 0, null, { timeout: 30000 }).catch(async (e) => {
           console.log("shot page:", await shotPage.evaluate(() => document.body.innerText.slice(0, 400)), errors);
           throw e;
         });
@@ -445,10 +466,29 @@ const main = async () => {
     await lib.close();
 
     // ------------------------------------------------ YouTube transcript (mocked YouTube)
+    const ytRequests = [];
     await context.route("https://www.youtube.com/**", async (route) => {
       const u = new URL(route.request().url());
       if (u.pathname === "/watch") return route.fulfill({ status: 200, contentType: "text/html", body: YT_PAGE });
+      if (u.pathname === "/youtubei/v1/get_panel") {
+        const body = JSON.parse(route.request().postData() || "{}");
+        ytRequests.push({ path: u.pathname, credentials: route.request().headers().cookie ? "include" : "omit", panelId: body.panelId });
+        if (body.panelId !== "PAmodern_transcript_view") return route.fulfill({ status: 400, body: "{}" });
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(panelJson(panelLang(body.params))) });
+      }
       if (u.pathname === "/youtubei/v1/get_transcript") {
+        // What YouTube does now for most videos.
+        return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: { code: 400, status: "FAILED_PRECONDITION" } }) });
+      }
+      if (u.pathname === "/youtubei/v1/browse") {
+        const body = JSON.parse(route.request().postData() || "{}");
+        const lockup = (id, title) => ({ lockupViewModel: { contentId: id, contentType: "LOCKUP_CONTENT_TYPE_VIDEO", metadata: { lockupMetadataViewModel: { title: { content: title } } }, rendererContext: { commandContext: { onTap: { innertubeCommand: { watchEndpoint: { videoId: id } } } } } } });
+        const page = body.continuation
+          ? { onResponseReceivedActions: [{ appendContinuationItemsAction: { continuationItems: [lockup("vid3", "Third")] } }] }
+          : { metadata: { playlistMetadataRenderer: { title: "Flight basics" } }, contents: { twoColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { content: { x: [lockup("abc123XYZ", "How wings work"), lockup("vid2", "Second"), { continuationItemViewModel: { continuationCommand: { innertubeCommand: { continuationCommand: { token: "MORE" } } } } }] } } }] } } };
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(page) });
+      }
+      if (u.pathname === "/youtubei/v1/get_transcript_legacy") {
         const body = JSON.parse(route.request().postData() || "{}");
         return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(transcriptJson(body.params === "PARAMS_ES" ? "es" : "en")) });
       }
@@ -474,6 +514,16 @@ const main = async () => {
     await inShadow(yt, "transcript", "select[aria-label='Language']").selectOption({ label: "Spanish" });
     await yt.waitForTimeout(600);
     assert(await inShadow(yt, "transcript", ".line:has-text('Hola a todos')").count() === 1, "switching language reloads the transcript");
+    assert(ytRequests.some((r) => r.path === "/youtubei/v1/get_panel" && r.credentials === "omit"), "transcript uses YouTube's modern panel, signed out");
+    // Whole playlist
+    await yt.goto("https://www.youtube.com/watch?v=abc123XYZ&list=PLtest");
+    await yt.waitForTimeout(500);
+    await run("transcript", "https://www.youtube.com/watch");
+    await yt.waitForTimeout(800);
+    const plDl = yt.waitForEvent("download");
+    await inShadow(yt, "transcript", "button:has-text('whole playlist')").click();
+    const plText = readFileSync(await (await plDl).path(), "utf8");
+    assert(plText.startsWith("Flight basics") && (plText.match(/Wings push air down/g) || []).length === 3, "playlist download has every video (incl. the next page)");
     assert((await run("transcript", `${base}/`)).ok === false, "transcript refuses non-YouTube pages");
 
     // ------------------------------------------------ Settings → Tools

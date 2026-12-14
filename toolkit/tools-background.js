@@ -123,10 +123,29 @@
 
   // ------------------------------------------------------------ YouTube transcripts (run in the page's own context)
 
-  // Runs in YouTube's main world so requests carry the page's own session, exactly like YouTube's
-  // transcript panel does. Tries the transcript API first, then the caption track file.
+  // Both run in YouTube's main world, so they reach youtube.com's own API like YouTube's pages do.
+  // Each one must be self-contained: Chrome serializes the function into the page.
+  //
+  // Transcript, in order: (1) the modern transcript panel (`get_panel`, panel PAmodern_transcript_view),
+  // which is what YouTube's own "Show transcript" uses since 2026; (2) the old `get_transcript` call,
+  // which now answers 400 FAILED_PRECONDITION for most videos; (3) the player's caption file.
+  // A language is chosen by its caption track id ("vss:.en", "vss:a.en" for auto-generated).
   async function ytTranscriptInPage(videoId, params) {
-    const cfg = (window.ytcfg && (window.ytcfg.data_ || (window.ytcfg.get && { INNERTUBE_API_KEY: window.ytcfg.get("INNERTUBE_API_KEY"), INNERTUBE_CONTEXT: window.ytcfg.get("INNERTUBE_CONTEXT"), INNERTUBE_CLIENT_VERSION: window.ytcfg.get("INNERTUBE_CLIENT_VERSION") }))) || {};
+    const yc = window.ytcfg;
+    const get = (k) => {
+      try {
+        return yc?.get?.(k) ?? yc?.data_?.[k];
+      } catch {
+        return yc?.data_?.[k];
+      }
+    };
+    const FALLBACK_VERSION = "2.20261210.01.00";
+    const clientVersion = String(get("INNERTUBE_CLIENT_VERSION") || get("INNERTUBE_CONTEXT")?.client?.clientVersion || FALLBACK_VERSION);
+    const apiKey = get("INNERTUBE_API_KEY") || "";
+    const baseContext = get("INNERTUBE_CONTEXT") || { client: { clientName: "WEB", clientVersion, hl: document.documentElement.lang || "en" } };
+    // Only the client part: the rest carries the signed-in user, and these calls go out without cookies.
+    const context = { client: { ...(baseContext.client || {}), clientName: "WEB", clientVersion } };
+
     const jsonAfter = (html, marker) => {
       let i = html.indexOf(marker);
       if (i < 0) return null;
@@ -156,6 +175,7 @@
       }
       return null;
     };
+    // Every value under `key`, in document order.
     const findAll = (root, key, out = [], limit = 20000) => {
       const stack = [root];
       while (stack.length && out.length < limit) {
@@ -171,122 +191,265 @@
       }
       return out;
     };
-    const text = (t) => (t?.simpleText ?? (t?.runs || []).map((r) => r.text).join("") ?? "").replace(/\s+/g, " ").trim();
-
-    let title = "";
-    let author = "";
-    let tracks = [];
-    let lengthSeconds = 0;
-    let transcriptParams = params || "";
-    if (!transcriptParams || !title) {
-      const res = await fetch(`/watch?v=${encodeURIComponent(videoId)}`, { credentials: "include" });
-      const html = await res.text();
-      const player = jsonAfter(html, "ytInitialPlayerResponse = ") || jsonAfter(html, "ytInitialPlayerResponse");
-      const data = jsonAfter(html, "ytInitialData = ") || jsonAfter(html, "var ytInitialData");
-      title = player?.videoDetails?.title || "";
-      author = player?.videoDetails?.author || "";
-      lengthSeconds = Number(player?.videoDetails?.lengthSeconds) || 0;
-      tracks = player?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
-      if (!transcriptParams && data) {
-        const endpoints = findAll(data, "getTranscriptEndpoint");
-        transcriptParams = endpoints.find((e) => e?.params)?.params || "";
+    const text = (t) => String(t?.simpleText ?? t?.content ?? (t?.runs || []).map((r) => r.text).join("") ?? "").replace(/\s+/g, " ").trim();
+    const api = async (endpoint, body, credentials) => {
+      const res = await fetch(`/youtubei/v1/${endpoint}?prettyPrint=false${apiKey ? `&key=${encodeURIComponent(apiKey)}` : ""}`, {
+        method: "POST",
+        credentials,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Youtube-Client-Name": "1",
+          "X-Youtube-Client-Version": clientVersion
+        },
+        body: JSON.stringify({ context, ...body })
+      });
+      if (!res.ok) throw new Error(`YouTube answered ${res.status}`);
+      return res.json();
+    };
+    // Signed-out first (works for every public video and needs no auth header); then with the
+    // page's cookies, for videos only this account can see.
+    const apiAnyway = async (endpoint, body) => {
+      try {
+        return await api(endpoint, body, "omit");
+      } catch (error) {
+        try {
+          return await api(endpoint, body, "include");
+        } catch {
+          throw error;
+        }
       }
+    };
+
+    // Protobuf for the panel's params: {149: {1: videoId, 3: 2, 6: trackId}}.
+    const panelParams = (lang) => {
+      const varint = (n) => {
+        const out = [];
+        while (n > 127) {
+          out.push((n & 127) | 128);
+          n = Math.floor(n / 128);
+        }
+        out.push(n);
+        return out;
+      };
+      const bytes = (field, s) => {
+        const b = [...new TextEncoder().encode(s)];
+        return [...varint((field << 3) | 2), ...varint(b.length), ...b];
+      };
+      const inner = [...bytes(1, videoId), ...varint(3 << 3), 2, ...(lang ? bytes(6, lang) : [])];
+      return btoa(String.fromCharCode(...varint((149 << 3) | 2), ...varint(inner.length), ...inner));
+    };
+
+    const wanted = String(params || "").startsWith("vss:") ? String(params).slice(4) : "";
+    const legacyParams = wanted ? "" : String(params || "");
+
+    // The video's details and caption tracks: from the live player when it shows this video,
+    // otherwise from the watch page.
+    let player = null;
+    let initial = null;
+    try {
+      const pr = document.querySelector("#movie_player")?.getPlayerResponse?.();
+      if (pr?.videoDetails?.videoId === videoId) player = pr;
+    } catch {}
+    let watchRead = false;
+    const readWatchPage = async () => {
+      if (watchRead) return;
+      watchRead = true;
+      try {
+        const res = await fetch(`/watch?v=${encodeURIComponent(videoId)}`, { credentials: "include" });
+        const html = await res.text();
+        player ||= jsonAfter(html, "ytInitialPlayerResponse = ") || jsonAfter(html, "ytInitialPlayerResponse");
+        initial = jsonAfter(html, "ytInitialData = ") || jsonAfter(html, "var ytInitialData");
+      } catch {}
+    };
+    if (!player) await readWatchPage();
+    const title = player?.videoDetails?.title || "";
+    const author = player?.videoDetails?.author || "";
+    const lengthSeconds = Number(player?.videoDetails?.lengthSeconds) || 0;
+    const tracklist = player?.captions?.playerCaptionsTracklistRenderer || {};
+    const tracks = tracklist.captionTracks || [];
+    const defaultIdx = tracklist.audioTracks?.[0]?.defaultCaptionTrackIndex;
+    const defaultTrack = tracks[defaultIdx] || tracks.find((t) => t.kind !== "asr") || tracks[0];
+    const chosen = (wanted && tracks.find((t) => t.vssId === wanted)) || defaultTrack;
+    const languages = tracks.filter((t) => t.vssId).map((t) => ({
+      title: text(t.name) || t.languageCode,
+      selected: t === chosen,
+      params: `vss:${t.vssId}`
+    }));
+    const done = (segments, chapters, source) => ({ ok: true, videoId, title, author, lengthSeconds, segments, languages, chapters, params: chosen?.vssId ? `vss:${chosen.vssId}` : "", source });
+    const errors = [];
+
+    // (1) Modern transcript panel.
+    try {
+      const data = await apiAnyway("get_panel", { panelId: "PAmodern_transcript_view", params: panelParams(wanted || "") });
+      const ends = new Map();
+      for (const list of findAll(data, "timedSyncDataList")) {
+        for (const s of list || []) if (s?.videoTimeMs != null) ends.set(Number(s.videoTimeMs), Number(s.endTimeMs));
+      }
+      const segments = [];
+      const chapters = [];
+      for (const item of findAll(data, "macroMarkersPanelItemViewModel")) {
+        const start = Number(item?.onTap?.innertubeCommand?.watchEndpoint?.startTimeSeconds ?? NaN);
+        const chapter = item?.item?.timelineChapterViewModel;
+        if (chapter) {
+          const t = text(chapter.title) || String(chapter.title || "").trim();
+          if (t) chapters.push({ start: Number.isFinite(start) ? start : (segments.at(-1)?.start ?? 0), title: t });
+          continue;
+        }
+        const line = item?.item?.timelineItemViewModel;
+        if (!line) continue;
+        const t = (line.contentItems || []).map((c) => text(c?.transcriptSegmentViewModel) || String(c?.transcriptSegmentViewModel?.simpleText || "")).join(" ").replace(/\s+/g, " ").trim();
+        let s = start;
+        if (!Number.isFinite(s)) {
+          const m = /^(?:(\d+):)?(\d+):(\d+)$/.exec(line.timestamp || "");
+          s = m ? Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) : NaN;
+        }
+        if (!t || !Number.isFinite(s)) continue;
+        const end = ends.get(Math.round(s * 1000));
+        segments.push({ start: s, dur: Number.isFinite(end) && end > s * 1000 ? (end - s * 1000) / 1000 : 0, text: t });
+      }
+      // Lines without an end run to the next line.
+      segments.forEach((seg, i) => {
+        if (!seg.dur) seg.dur = Math.max(0, Math.min(10, (segments[i + 1]?.start ?? seg.start + 3) - seg.start));
+      });
+      if (segments.length) return done(segments, chapters, "panel");
+      errors.push("the transcript panel was empty");
+    } catch (error) {
+      errors.push(error?.message || String(error));
     }
 
-    let segments = [];
-    let languages = [];
-    let source = "";
-    let lastError = "";
-    if (transcriptParams && cfg.INNERTUBE_CONTEXT) {
+    // (2) Old transcript call (still works for some videos).
+    if (!legacyParams) await readWatchPage();
+    const oldParams = legacyParams || findAll(initial, "getTranscriptEndpoint").find((e) => e?.params)?.params || "";
+    if (oldParams) {
       try {
-        const res = await fetch(`/youtubei/v1/get_transcript?prettyPrint=false${cfg.INNERTUBE_API_KEY ? `&key=${cfg.INNERTUBE_API_KEY}` : ""}`, {
-          method: "POST",
-          credentials: "include",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Youtube-Client-Name": String(cfg.INNERTUBE_CONTEXT_CLIENT_NAME || 1),
-            "X-Youtube-Client-Version": String(cfg.INNERTUBE_CLIENT_VERSION || cfg.INNERTUBE_CONTEXT?.client?.clientVersion || "")
-          },
-          body: JSON.stringify({ context: cfg.INNERTUBE_CONTEXT, params: transcriptParams })
-        });
-        if (!res.ok) throw new Error(`YouTube answered ${res.status}`);
-        const data = await res.json();
+        const data = await apiAnyway("get_transcript", { params: oldParams });
+        const segments = [];
         for (const seg of findAll(data, "transcriptSegmentRenderer")) {
           const start = Number(seg.startMs) / 1000;
           const end = Number(seg.endMs) / 1000;
           const t = text(seg.snippet);
           if (t && Number.isFinite(start)) segments.push({ start, dur: Math.max(0, (end || start) - start), text: t });
         }
-        // Section headers (chapters) inside the transcript.
         const chapters = findAll(data, "transcriptSectionHeaderRenderer").map((c) => ({ start: Number(c.startMs) / 1000, title: text(c.snippet || c.sectionHeader?.sectionHeaderViewModel?.headline) })).filter((c) => c.title);
-        const menus = findAll(data, "sortFilterSubMenuRenderer");
-        const items = menus[0]?.subMenuItems || [];
-        languages = items.map((item) => ({
-          title: item.title || "",
-          selected: Boolean(item.selected),
-          params: item.continuation?.reloadContinuationData?.continuation || ""
-        })).filter((l) => l.title && l.params);
-        if (segments.length) {
-          source = "transcript";
-          return { ok: true, videoId, title, author, lengthSeconds, segments, languages, chapters, params: transcriptParams, source };
-        }
+        if (segments.length) return done(segments, chapters, "transcript");
       } catch (error) {
-        lastError = error?.message || String(error);
+        errors.push(error?.message || String(error));
       }
     }
 
-    // Fallback: the caption file the player uses.
-    if (tracks.length) {
-      const pick = tracks.find((t) => !t.kind && /^en/i.test(t.languageCode)) || tracks.find((t) => /^en/i.test(t.languageCode)) || tracks[0];
+    // (3) The caption file the player uses (YouTube often sends it empty without a player token).
+    if (chosen?.baseUrl) {
       try {
-        const url = new URL(pick.baseUrl, location.origin);
+        const url = new URL(chosen.baseUrl, location.origin);
         url.searchParams.set("fmt", "json3");
-        const res = await fetch(url.href, { credentials: "include" });
-        const body = await res.text();
+        const body = await (await fetch(url.href, { credentials: "include" })).text();
+        const segments = [];
         if (body) {
-          const data = JSON.parse(body);
-          for (const ev of data.events || []) {
+          for (const ev of JSON.parse(body).events || []) {
             if (!ev.segs) continue;
             const t = ev.segs.map((s) => s.utf8 || "").join("").replace(/\s+/g, " ").trim();
             if (t) segments.push({ start: (ev.tStartMs || 0) / 1000, dur: (ev.dDurationMs || 0) / 1000, text: t });
           }
         }
+        if (segments.length) return done(segments, [], "captions");
       } catch (error) {
-        lastError = error?.message || String(error);
+        errors.push(error?.message || String(error));
       }
-      languages = tracks.map((t) => ({ title: text(t.name) || t.languageCode, selected: t === pick, params: "" }));
-      if (segments.length) return { ok: true, videoId, title, author, lengthSeconds, segments, languages, chapters: [], params: "", source: "captions" };
     }
-    return { ok: false, videoId, title, error: tracks.length || transcriptParams ? `YouTube didn't send the transcript${lastError ? ` (${lastError})` : ""}.` : "This video has no transcript or captions." };
+    const why = errors.filter(Boolean).slice(0, 2).join("; ");
+    return {
+      ok: false,
+      videoId,
+      title,
+      error: tracks.length || oldParams
+        ? `YouTube didn't send the transcript${why ? ` (${why})` : ""}. Try again in a moment.`
+        : "This video has no transcript or captions."
+    };
   }
 
+  // A playlist's videos, through YouTube's browse call (follows "load more" pages, up to 2,000 videos).
   async function ytPlaylistInPage(listId) {
-    const res = await fetch(`/playlist?list=${encodeURIComponent(listId)}`, { credentials: "include" });
-    const html = await res.text();
-    const i = html.indexOf("ytInitialData = ");
-    if (i < 0) return { ok: false, error: "Couldn't read the playlist." };
-    const start = html.indexOf("{", i);
-    const end = html.indexOf(";</script>", start);
-    let data;
-    try {
-      data = JSON.parse(html.slice(start, end));
-    } catch {
-      return { ok: false, error: "Couldn't read the playlist." };
-    }
-    const out = [];
-    const stack = [data];
-    while (stack.length) {
-      const node = stack.pop();
-      if (!node || typeof node !== "object") continue;
-      const r = node.playlistVideoRenderer || node.playlistPanelVideoRenderer;
-      if (r?.videoId) {
-        const t = r.title?.simpleText || (r.title?.runs || []).map((x) => x.text).join("");
-        if (!out.some((v) => v.videoId === r.videoId)) out.push({ videoId: r.videoId, title: t });
+    const yc = window.ytcfg;
+    const get = (k) => {
+      try {
+        return yc?.get?.(k) ?? yc?.data_?.[k];
+      } catch {
+        return yc?.data_?.[k];
       }
-      if (Array.isArray(node)) for (let k = node.length - 1; k >= 0; k -= 1) stack.push(node[k]);
-      else for (const k of Object.keys(node).reverse()) stack.push(node[k]);
+    };
+    const clientVersion = String(get("INNERTUBE_CLIENT_VERSION") || "2.20261210.01.00");
+    const apiKey = get("INNERTUBE_API_KEY") || "";
+    const context = { client: { ...(get("INNERTUBE_CONTEXT")?.client || {}), clientName: "WEB", clientVersion } };
+    const browse = async (body, credentials) => {
+      const res = await fetch(`/youtubei/v1/browse?prettyPrint=false${apiKey ? `&key=${encodeURIComponent(apiKey)}` : ""}`, {
+        method: "POST",
+        credentials,
+        headers: { "Content-Type": "application/json", "X-Youtube-Client-Name": "1", "X-Youtube-Client-Version": clientVersion },
+        body: JSON.stringify({ context, ...body })
+      });
+      if (!res.ok) throw new Error(`YouTube answered ${res.status}`);
+      return res.json();
+    };
+    const text = (t) => String(t?.simpleText ?? t?.content ?? (t?.runs || []).map((r) => r.text).join("") ?? "").trim();
+    const out = [];
+    const seen = new Set();
+    let next = "";
+    let title = "";
+    const collect = (data) => {
+      next = "";
+      const stack = [data];
+      while (stack.length) {
+        const node = stack.pop();
+        if (!node || typeof node !== "object") continue;
+        if (Array.isArray(node)) {
+          for (let k = node.length - 1; k >= 0; k -= 1) stack.push(node[k]);
+          continue;
+        }
+        const old = node.playlistVideoRenderer || node.playlistPanelVideoRenderer;
+        const lockup = node.lockupViewModel;
+        let id = "";
+        let t = "";
+        if (old?.videoId) {
+          id = old.videoId;
+          t = text(old.title);
+        } else if (lockup && (lockup.contentType === "LOCKUP_CONTENT_TYPE_VIDEO" || lockup.rendererContext?.commandContext?.onTap?.innertubeCommand?.watchEndpoint?.videoId)) {
+          id = lockup.rendererContext?.commandContext?.onTap?.innertubeCommand?.watchEndpoint?.videoId || lockup.contentId || "";
+          t = text(lockup.metadata?.lockupMetadataViewModel?.title);
+        }
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          out.push({ videoId: id, title: t });
+        }
+        const more = node.continuationItemViewModel || node.continuationItemRenderer;
+        const token = more && JSON.stringify(more).match(/"token":"([^"]+)"/)?.[1];
+        if (token) next = token;
+        for (const k of Object.keys(node).reverse()) stack.push(node[k]);
+      }
+    };
+    let credentials = "omit";
+    let first;
+    try {
+      first = await browse({ browseId: `VL${listId}` }, credentials);
+    } catch {}
+    if (!first?.contents) {
+      // Private or unlisted-to-you playlists need the signed-in page.
+      credentials = "include";
+      try {
+        first = await browse({ browseId: `VL${listId}` }, credentials);
+      } catch (error) {
+        return { ok: false, error: `Couldn't read that playlist. It may be private or deleted (${error?.message || error}).` };
+      }
     }
-    const title = data?.metadata?.playlistMetadataRenderer?.title || data?.header?.playlistHeaderRenderer?.title?.simpleText || "Playlist";
+    title = first?.metadata?.playlistMetadataRenderer?.title || text(first?.header?.pageHeaderRenderer?.pageTitle) || text(first?.header?.playlistHeaderRenderer?.title) || "Playlist";
+    collect(first?.contents);
+    for (let page = 0; next && page < 40 && out.length < 2000; page += 1) {
+      try {
+        collect(await browse({ continuation: next }, credentials));
+      } catch {
+        break;
+      }
+    }
+    if (!out.length) return { ok: false, error: "That playlist has no videos YouTube will show." };
     return { ok: true, title, videos: out };
   }
 
