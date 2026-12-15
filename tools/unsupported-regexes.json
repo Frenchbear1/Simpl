@@ -6,6 +6,7 @@
   "^https:\\/\\/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]\\.[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]\\.[co][or][gm]\\/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]\\.js$",
   "^https:\\/\\/[0-9a-z-][0-9a-z-][0-9a-z-][0-9a-z-]+\\.[co][or][mg]\\/[0-9][0-9]?\\/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]$",
   "^https:\\/\\/[0-9a-z-]{5,15}\\.(?:com|net|tv|xyz)\\/(?:40[01]|50?0?)\\/\\d{6,8}\\??\\S*$",
+  "^https:\\/\\/[^\\/]+\\/[g-z][0-9a-z_-]{11,12}\\/[0-9a-f]{10}\\.js(?:[?#]|$)",
   "^https:\\/\\/[a-z]+\\.com\\/embed\\/[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]\\.js\\?_=",
   "^https:\\/\\/[a-z]\\.pussyspace\\.(?:com|net)\\/(?:yip?|xvs)\\/videos\\/thumbs_5\\/\\d{1,2}(?:\\(m=e[0-9A-Za-z]{5,7}aaaa\\)\\(mh=[-_0-9A-Za-z]{16}\\))?\\.jpg$",
   "^https:\\/\\/[a-z]\\.pussyspace\\.(?:com|net)\\/xv7\\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\\/\\d\\/xv_\\d{1,2}_t\\.jpg$",
@@ -25,5 +26,6 @@
   "^https?:\\/\\/chyoa\\.com\\/[a-zA-Z\\d]{1,15}\\/[a-zA-Z\\d]{1,15}\\.js$",
   "aktualne.cz\\/[-_a-zA-Z0-9]{20,}",
   "fairtrade-universities\\.de\\/typo3conf\\/ext\\/rm_cookie_consent\\/Resources\\/Public\\/JavaScript\\/(js\\.cookie\\.js|default\\.js|GoogleMaps\\/maps-consent.js)",
-  "lastpass.com(\\/[\\w\\d-]{2,10}){6,10}\\/[\\w]{3,5}$"
+  "lastpass.com(\\/[\\w\\d-]{2,10}){6,10}\\/[\\w]{3,5}$",
+  "will-mixen\\.de\\/wp-content\\/cache\\/min\\/1\\/[a-z0-9]{3,6}\\/[a-z0-9]{3,6}\\/[a-z0-9]{3,6}\\/.+\\.js\\?ver="
 ]
