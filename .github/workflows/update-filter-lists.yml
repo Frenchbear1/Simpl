@@ -40,7 +40,9 @@ jobs:
       - name: Drop regexes Chrome rejects
         run: |
           cp tools/unsupported-regexes.json /tmp/known.json
-          node tools/check-regexes.mjs
+          # Exits 1 when it finds new rejects; that's expected here, the
+          # rebuild below drops them and the second check must then pass.
+          node tools/check-regexes.mjs || true
           if ! cmp -s tools/unsupported-regexes.json /tmp/known.json; then
             node tools/build-filter-lists.mjs
             node tools/check-regexes.mjs
