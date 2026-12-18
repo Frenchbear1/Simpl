@@ -21,6 +21,11 @@
 //               content.js mutes it and hides it behind a "Skipping ad" cover.
 //   6. Recover  An ad still showing after a few seconds reloads the video at
 //               the point it had reached, without the ad.
+//   7. Warnings YouTube's anti-blocker side: its "abnormality" check and
+//               17-second penalty timer are neutralised; the warning pop-up,
+//               "videos left" countdown, toasts and banners are removed; a
+//               video blocked with "Ad blockers are not allowed" is requested
+//               again, then played in the embedded player instead.
 //
 // content.js leaves `simpl_youtube_ads_off` in YouTube's localStorage when ad
 // blocking is off for YouTube; this file reads it synchronously at start.
@@ -119,6 +124,7 @@
   };
 
   // Captured before anything else on the page runs.
+  const nativeFunctionToString = Function.prototype.toString;
   const nativeJsonParse = JSON.parse;
   const nativeStringify = JSON.stringify;
 
@@ -429,6 +435,104 @@
   trapGlobal("ytInitialPlayerResponse");
   trapGlobal("playerResponse");
 
+  // ------------------------------------------------- Stop detection itself
+  //
+  // YouTube's player runs an "abnormality" check that, when it decides a
+  // blocker is present, slows or breaks playback. Its callback is recognised
+  // by name and swapped for one that does nothing. (Same approach as uBlock
+  // Origin's current YouTube fix.)
+  const callbackVerdicts = new WeakMap();
+  const isAbnormalityCallback = (fn) => {
+    if (typeof fn !== "function") {
+      return false;
+    }
+    let verdict = callbackVerdicts.get(fn);
+    if (verdict === undefined) {
+      try {
+        verdict = nativeFunctionToString.call(fn).includes("onAbnormalityDetected");
+      } catch {
+        verdict = false;
+      }
+      callbackVerdicts.set(fn, verdict);
+    }
+    return verdict;
+  };
+  const noop = () => {};
+  try {
+    const nativeThen = Promise.prototype.then;
+    Promise.prototype.then = disguise(function then(onFulfilled, onRejected) {
+      if (enabled && isAbnormalityCallback(onFulfilled)) {
+        stats.detectionsStopped = (stats.detectionsStopped || 0) + 1;
+        return nativeThen.call(this, noop, onRejected);
+      }
+      return nativeThen.apply(this, arguments);
+    }, "then");
+  } catch {
+    // Promise could not be patched; the other layers still run.
+  }
+
+  // The "wait before your video starts" penalty is a 17-second timer with a
+  // native callback; it is cut to a moment.
+  try {
+    const nativeSetTimeout = window.setTimeout;
+    window.setTimeout = disguise(function setTimeout(callback, delay) {
+      if (enabled && delay === 17000 && typeof callback === "function") {
+        let native = false;
+        try {
+          native = nativeFunctionToString.call(callback).includes("[native code]");
+        } catch {
+          native = false;
+        }
+        if (native) {
+          stats.delaysSkipped = (stats.delaysSkipped || 0) + 1;
+          const args = Array.prototype.slice.call(arguments);
+          args[1] = 17;
+          return nativeSetTimeout.apply(this, args);
+        }
+      }
+      return nativeSetTimeout.apply(this, arguments);
+    }, "setTimeout");
+  } catch {
+    // Leave timers alone.
+  }
+
+  // Warning UI that can be hidden by its tag alone is hidden from the first
+  // paint, before content.js loads.
+  const WARNING_CSS = `
+ytd-enforcement-message-view-model,
+tp-yt-paper-dialog:has(ytd-enforcement-message-view-model),
+ytd-popup-container:has(ytd-enforcement-message-view-model) tp-yt-iron-overlay-backdrop,
+yt-playability-error-supported-renderers:has(a[href*="answer/3037019"]),
+#error-screen:has(a[href*="answer/3037019"]) {
+  display: none !important;
+}
+#page-manager:has(a[href*="answer/3037019"]) ytd-watch-flexy[player-unavailable] :is(#player-container-outer, #cinematics-container, #ytd-player > #container) {
+  visibility: visible !important;
+}
+#simpl-embed-fallback {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  border: 0 !important;
+  background: #000 !important;
+  z-index: 1000 !important;
+}`;
+  const addWarningStyle = () => {
+    if (!enabled || document.getElementById("simpl-youtube-warning-style")) {
+      return;
+    }
+    const style = document.createElement("style");
+    style.id = "simpl-youtube-warning-style";
+    style.textContent = WARNING_CSS;
+    (document.head || document.documentElement)?.append(style);
+  };
+  if (document.documentElement) {
+    addWarningStyle();
+  } else {
+    document.addEventListener("readystatechange", addWarningStyle, { once: true });
+  }
+
   // ---------------------------------------------- Detect, skip and recover
 
   const SKIP_SELECTOR = [
@@ -489,7 +593,8 @@
     contentTime: 0,
     adSince: 0,
     reloads: 0,
-    lastSeekAt: 0
+    lastSeekAt: 0,
+    blockedSince: 0
   };
 
   const clickSkip = (player) => {
@@ -546,17 +651,124 @@
     call(() => player.loadVideoById(live ? { videoId } : { videoId, startSeconds: Math.max(0, watch.contentTime - 1) }));
   };
 
-  const dismissDialog = () => {
-    const message = document.querySelector("ytd-enforcement-message-view-model");
-    if (!message) {
+  // ----------------------------------------------------- Warnings on page
+
+  const WARNING_TEXT = /\bad[\s-]?block(?:er|ers|ing)?\b|ads? blocker|ad blockers/i;
+  const POLICY_LINK = 'a[href*="answer/3037019"]';
+
+  // Every form the warning takes: the pop-up (with or without a "videos
+  // left" countdown), toasts, and banners. Removed, and playback resumed.
+  const clearWarnings = () => {
+    let found = false;
+    for (const message of document.querySelectorAll("ytd-enforcement-message-view-model")) {
+      (message.closest("tp-yt-paper-dialog") || message).remove();
+      found = true;
+    }
+    for (const node of document.querySelectorAll([
+      "tp-yt-paper-toast",
+      "yt-notification-action-renderer",
+      "yt-mealbar-promo-renderer",
+      "ytd-mealbar-promo-renderer",
+      "ytd-banner-promo-renderer",
+      "ytd-statement-banner-renderer",
+      "yt-banner-view-model",
+      "ytd-popup-container tp-yt-paper-dialog"
+    ].join(","))) {
+      if (node.querySelector(POLICY_LINK) || WARNING_TEXT.test(node.textContent || "")) {
+        node.remove();
+        found = true;
+      }
+    }
+    if (!found) {
       return;
     }
-    (message.closest("tp-yt-paper-dialog") || message).remove();
-    document.querySelector("tp-yt-iron-overlay-backdrop.opened")?.remove();
     stats.dialogs += 1;
+    for (const backdrop of document.querySelectorAll("tp-yt-iron-overlay-backdrop.opened")) {
+      backdrop.remove();
+    }
+    // Pop-ups lock page scrolling while open.
+    document.body?.style.removeProperty("overflow");
+    document.querySelector("ytd-app")?.removeAttribute("scroll-disabled");
     const player = document.getElementById("movie_player");
     if (call(() => player?.getPlayerState?.(), -1) === 2) {
       call(() => player.playVideo());
+    }
+  };
+
+  // ---------------------------------------------------- Blocked player
+
+  // "Ad blockers are not allowed" can also replace the video with an error.
+  const playerIsBlocked = (player) => {
+    const status = call(() => player.getPlayerResponse?.()?.playabilityStatus, null);
+    if (status && status.status && status.status !== "OK") {
+      const text = call(() => nativeStringify(status), "");
+      if (/answer\/3037019/.test(text) || WARNING_TEXT.test(text)) {
+        return true;
+      }
+    }
+    const error = document.querySelector("#error-screen, yt-playability-error-supported-renderers, .ytp-error");
+    return Boolean(error && error.isConnected && (error.querySelector(POLICY_LINK) || WARNING_TEXT.test(error.textContent || "")));
+  };
+
+  const EMBED_ID = "simpl-embed-fallback";
+
+  // The embedded player (the one other websites use) is not blocked; play the
+  // video there, in the same spot on the page, from the same point.
+  const showEmbed = (player, videoId, start) => {
+    if (document.getElementById(EMBED_ID)) {
+      return;
+    }
+    const host = document.querySelector("#player-container-inner") ||
+      document.querySelector("#player-container") ||
+      player.parentElement;
+    if (!host) {
+      return;
+    }
+    const frame = document.createElement("iframe");
+    frame.id = EMBED_ID;
+    frame.dataset.videoId = videoId;
+    frame.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1&rel=0&start=${Math.max(0, Math.floor(start))}`;
+    frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen; clipboard-write";
+    frame.allowFullscreen = true;
+    frame.title = "Video";
+    if (getComputedStyle(host).position === "static") {
+      host.style.position = "relative";
+    }
+    host.append(frame);
+    call(() => player.pauseVideo?.());
+    stats.embeds = (stats.embeds || 0) + 1;
+  };
+
+  const removeEmbed = () => document.getElementById(EMBED_ID)?.remove();
+
+  const BLOCKED_RETRY_MS = 2500;
+  const handleBlockedPlayer = (player, videoId) => {
+    if (document.getElementById(EMBED_ID)) {
+      // The embed is playing; keep YouTube's own player quiet behind it.
+      if (call(() => player.getPlayerState?.(), -1) === 1) {
+        call(() => player.pauseVideo());
+      }
+      return;
+    }
+    if (!videoId || !playerIsBlocked(player)) {
+      watch.blockedSince = 0;
+      return;
+    }
+    const now = Date.now();
+    if (!watch.blockedSince) {
+      watch.blockedSince = now;
+      // First try: ask for the video again (a fresh, ad-free response).
+      if (watch.reloads < MAX_RELOADS_PER_VIDEO && typeof player.loadVideoById === "function") {
+        watch.reloads += 1;
+        stats.reloads += 1;
+        call(() => player.loadVideoById({ videoId, startSeconds: Math.max(0, watch.contentTime - 1) }));
+      }
+      return;
+    }
+    // Only on YouTube's own watch page; inside an embed there is nothing to
+    // fall back to.
+    if (now - watch.blockedSince > BLOCKED_RETRY_MS && window.top === window && location.pathname === "/watch") {
+      showEmbed(player, videoId, watch.contentTime || Number(new URL(location.href).searchParams.get("t")?.replace(/s$/, "")) || 0);
     }
   };
 
@@ -565,7 +777,7 @@
     if (!skippingEnabled) {
       return;
     }
-    dismissDialog();
+    clearWarnings();
     const player = document.getElementById("movie_player");
     if (!player || typeof player.classList === "undefined") {
       return;
@@ -576,7 +788,12 @@
       watch.contentTime = 0;
       watch.reloads = 0;
       watch.adSince = 0;
+      watch.blockedSince = 0;
+      if (document.getElementById(EMBED_ID)?.dataset.videoId !== videoId) {
+        removeEmbed();
+      }
     }
+    handleBlockedPlayer(player, videoId);
     const signals = detectAd(player);
     // Strong signals act alone; weaker ones (ad UI, "interrupting") must agree.
     const isAd = signals.some((signal) => signal === "class" || signal === "adState" || signal === "stitched") ||
@@ -605,6 +822,12 @@
   document.addEventListener(STATE_EVENT, (event) => {
     skippingEnabled = event.detail === true;
     enabled = skippingEnabled;
+    if (enabled) {
+      addWarningStyle();
+    } else {
+      document.getElementById("simpl-youtube-warning-style")?.remove();
+      removeEmbed();
+    }
   }, true);
 
   Object.defineProperty(globalThis, "__SIMPL_YOUTUBE_ADBLOCK__", {

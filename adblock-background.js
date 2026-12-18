@@ -48,17 +48,27 @@
   const SETTING_KEYS = [KEYS.enabled, KEYS.youtube, KEYS.lists, KEYS.paused, KEYS.badge];
   const SCRIPTLET_ID_PREFIX = "simpl-sl-";
   const DYNAMIC_RULE_IDS = { youtube: 1, paused: 2, youtubeAdsFirst: 10 };
-  // YouTube's own ad requests, blocked whenever ad blocking is on, even while
+  // YouTube's own ad requests, handled whenever ad blocking is on, even while
   // the filter lists are off there. They outrank the YouTube pass-through rule
   // but not a paused site. Paths come from EasyList and uBlock filters.
-  const YOUTUBE_AD_REQUESTS = [
-    { urlFilter: "||youtube.com/pagead/" },
-    { urlFilter: "||youtube.com/youtubei/v1/player/ad_break" },
-    { urlFilter: "||youtube.com/get_video_info?*adunit" },
-    { urlFilter: "||youtube.com/get_midroll_" },
-    { urlFilter: "||googlesyndication.com^", initiatorDomains: ["youtube.com"] },
-    { urlFilter: "||doubleclick.net^", initiatorDomains: ["youtube.com"] },
-    { urlFilter: "||googleadservices.com^", initiatorDomains: ["youtube.com"] }
+  //
+  // YouTube detects blockers partly by checking whether ad requests fail, so
+  // instead of failing they get an empty, successful answer from Simpl's own
+  // stub files: the ad loads "fine" and has nothing in it.
+  const YOUTUBE_AD_URLS = [
+    "||youtube.com/pagead/",
+    "||youtube.com/youtubei/v1/player/ad_break",
+    "||youtube.com/get_video_info?*adunit",
+    "||youtube.com/get_midroll_",
+    "||googlesyndication.com^",
+    "||doubleclick.net^",
+    "||googleadservices.com^"
+  ];
+  const YOUTUBE_AD_STUBS = [
+    { path: "/resources/noop.js", resourceTypes: ["script"] },
+    { path: "/resources/1x1.gif", resourceTypes: ["image"] },
+    { path: "/resources/noop.html", resourceTypes: ["sub_frame"] },
+    { path: "/resources/noop.json", resourceTypes: ["xmlhttprequest", "other"] }
   ];
   const YOUTUBE_AD_PRIORITY = 200;
   const PAUSE_PRIORITY = 1_000_000;
@@ -200,14 +210,24 @@
       });
     }
     if (settings.enabled) {
-      YOUTUBE_AD_REQUESTS.forEach((condition, index) => {
+      let nextId = DYNAMIC_RULE_IDS.youtubeAdsFirst;
+      for (const urlFilter of YOUTUBE_AD_URLS) {
+        for (const stub of YOUTUBE_AD_STUBS) {
+          rules.push({
+            id: nextId++,
+            priority: YOUTUBE_AD_PRIORITY,
+            action: { type: "redirect", redirect: { extensionPath: stub.path } },
+            condition: { urlFilter, initiatorDomains: YOUTUBE_DOMAINS, resourceTypes: stub.resourceTypes }
+          });
+        }
+        // Beacons and anything else: dropped (nothing reads their answer).
         rules.push({
-          id: DYNAMIC_RULE_IDS.youtubeAdsFirst + index,
+          id: nextId++,
           priority: YOUTUBE_AD_PRIORITY,
           action: { type: "block" },
-          condition: { initiatorDomains: YOUTUBE_DOMAINS, ...condition }
+          condition: { urlFilter, initiatorDomains: YOUTUBE_DOMAINS, resourceTypes: ["ping", "media", "font", "stylesheet", "websocket"] }
         });
-      });
+      }
     }
     if (settings.enabled && settings.paused.length) {
       rules.push({

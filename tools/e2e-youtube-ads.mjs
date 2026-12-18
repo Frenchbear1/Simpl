@@ -38,13 +38,15 @@ const watchPage = `<!doctype html><html><head><title>watch</title>
 // A stand-in for YouTube's player API.
 const player = document.getElementById("movie_player");
 window.__calls = { seekTo: [], loadVideoById: [] };
-window.__fake = { adState: -1, debug: "", time: 42 };
+window.__fake = { adState: -1, debug: "", time: 42, playability: { status: "OK" } };
 Object.assign(player, {
   getAdState: () => window.__fake.adState,
   getStatsForNerds: () => ({ debug_info: window.__fake.debug }),
   getProgressState: () => ({ current: 1, duration: 15 }),
   getCurrentTime: () => window.__fake.time,
   getPlayerState: () => 1,
+  pauseVideo: () => {},
+  getPlayerResponse: () => ({ playabilityStatus: window.__fake.playability }),
   seekTo: (time) => window.__calls.seekTo.push(time),
   loadVideoById: (args) => window.__calls.loadVideoById.push(args)
 });
@@ -93,7 +95,24 @@ window.__results = (async () => {
   out.looksNative = [fetch, JSON.parse, frame.contentWindow.fetch, Response.prototype.json]
     .every((fn) => Function.prototype.toString.call(fn).includes("[native code]"));
 
-  out.network = await fetch("/pagead/conversion?x=1").then(() => "loaded", () => "blocked");
+  out.network = await fetch("/pagead/conversion?x=1").then((response) => response.text(), () => "failed");
+  out.networkUrl = await fetch("/pagead/conversion?x=2").then((response) => response.url, () => "");
+
+  // The "abnormality" check is neutralised; other promise callbacks still run.
+  window.__abnormal = 0;
+  window.__normal = 0;
+  await Promise.resolve().then(function onAbnormalityDetected() { window.__abnormal += 1; });
+  await Promise.resolve().then(() => { window.__normal += 1; });
+  out.abnormality = { stopped: window.__abnormal === 0, normal: window.__normal === 1 };
+
+  // The 17-second "wait" penalty timer is cut short.
+  out.penaltyMs = await new Promise((done) => {
+    const started = performance.now();
+    setTimeout(function () {}.bind(null), 17000);
+    setTimeout(done.bind(null, 0), 17000);
+    setTimeout(() => done(performance.now() - started), 3000);
+  });
+  out.penaltyMs = out.penaltyMs === 0 ? "fast" : out.penaltyMs;
   return out;
   return out;
 })();
@@ -169,7 +188,27 @@ const main = async () => {
     check("fetch from a fresh iframe has no ads", !out.iframe.ads);
     check("JSON.parse from a fresh iframe has no ads", !out.iframeParse.ads);
     check("patched functions look native", out.looksNative);
-    check("YouTube ad requests are blocked", out.network === "blocked", out.network);
+    check("YouTube ad requests get an empty successful answer", out.network === "{}" && out.networkUrl.startsWith("chrome-extension://"), `${out.network} ${out.networkUrl}`);
+    check("YouTube's abnormality check is neutralised", out.abnormality.stopped && out.abnormality.normal, JSON.stringify(out.abnormality));
+    check("17-second penalty wait is skipped", out.penaltyMs === "fast", String(out.penaltyMs));
+
+    // Every on-page form of the warning goes away.
+    await page.evaluate(() => {
+      const toast = document.createElement("tp-yt-paper-toast");
+      toast.textContent = "Ad blockers violate YouTube's Terms of Service";
+      document.body.append(toast);
+      const banner = document.createElement("yt-banner-view-model");
+      banner.innerHTML = 'You have 3 videos left <a href="https://support.google.com/youtube/answer/3037019">Learn more</a>';
+      document.body.append(banner);
+      const normal = document.createElement("tp-yt-paper-toast");
+      normal.id = "normal-toast";
+      normal.textContent = "Saved to Watch later";
+      document.body.append(normal);
+    });
+    await page.waitForFunction(() => !document.querySelector("yt-banner-view-model") &&
+      ![...document.querySelectorAll("tp-yt-paper-toast")].some((toast) => /Ad blockers/.test(toast.textContent)), null, { timeout: 3000 })
+      .then(() => true, () => false).then((ok) => check("warning toast and 'videos left' banner removed", ok));
+    check("ordinary toasts are kept", await page.evaluate(() => Boolean(document.getElementById("normal-toast"))));
 
     // Patches come back if the page swaps them out.
     await page.evaluate(() => { window.__swapped = () => Promise.reject(new Error("swapped")); window.fetch = window.__swapped; });
@@ -197,7 +236,29 @@ const main = async () => {
     const reload = await page.waitForFunction(() => window.__calls.loadVideoById[0], null, { timeout: 8000 })
       .then((handle) => handle.jsonValue(), () => null);
     check("stuck ad reloads the video where it was", reload?.videoId === "abc" && reload.startSeconds === 41, JSON.stringify(reload));
-    await page.evaluate(() => { window.__fake.adState = -1; });
+    await page.evaluate(() => { window.__fake.adState = -1; window.__calls.loadVideoById.length = 0; });
+
+    // "Ad blockers are not allowed" replacing the video: retry, then embed.
+    await page.evaluate(() => {
+      history.replaceState(null, "", "/watch?v=blk");
+      window.__fake.playability = {
+        status: "UNPLAYABLE",
+        errorScreen: { playerErrorMessageRenderer: { reason: { simpleText: "Ad blockers are not allowed on YouTube" },
+          learnMore: { url: "https://support.google.com/youtube/answer/3037019" } } }
+      };
+    });
+    const retried = await page.waitForFunction(() => window.__calls.loadVideoById.find((call) => call.videoId === "blk"), null, { timeout: 3000 })
+      .then(() => true, () => false);
+    check("blocked video is requested again", retried);
+    const embed = await page.waitForSelector("#simpl-embed-fallback", { state: "attached", timeout: 6000 })
+      .then((handle) => handle.getAttribute("src"), () => null);
+    check("still blocked: video plays in the embedded player", Boolean(embed?.startsWith("https://www.youtube-nocookie.com/embed/blk?autoplay=1")), embed || "none");
+    await page.evaluate(() => {
+      window.__fake.playability = { status: "OK" };
+      history.replaceState(null, "", "/watch?v=abc");
+    });
+    await page.waitForFunction(() => !document.getElementById("simpl-embed-fallback"), null, { timeout: 3000 })
+      .then(() => true, () => false).then((ok) => check("embed removed after moving to another video", ok));
 
     // Fallback: an ad that still reaches the player is never visible.
     await page.waitForSelector("#simpl-youtube-ad-style", { state: "attached", timeout: 10000 });

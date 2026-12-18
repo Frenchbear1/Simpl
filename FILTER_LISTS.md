@@ -61,7 +61,13 @@ same-origin iframes) before the player reads them; the patches look native and
 are put back if replaced; YouTube's ad requests are blocked by dynamic DNR rules
 (`adblock-background.js`); any ad that still starts is detected by several
 signals, skipped or jumped past, hidden behind a "Skipping ad" cover, and if it
-won't go away the video reloads where it was. Test:
+won't go away the video reloads where it was. YouTube's anti-blocker measures
+are handled too: its ad checks get empty successful answers instead of
+failures, its "abnormality" callback and 17-second penalty timer are
+neutralised, the warning pop-up / "videos left" countdown / toasts / banners are
+removed from the data and the page, and a video replaced by "Ad blockers are
+not allowed" is requested again and then played in the embedded
+(youtube-nocookie) player. Test:
 `node tools/e2e-youtube-ads.mjs`.
 
 ## Update the bundled lists
