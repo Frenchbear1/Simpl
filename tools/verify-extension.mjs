@@ -118,12 +118,13 @@ assert(
 );
 assert(
   manifest.content_scripts.some((entry) => (
-    entry.js?.includes("youtube-main.js") && entry.world === "MAIN" && entry.run_at === "document_start"
+    entry.js?.[0] === "youtube-adblock.js" && entry.world === "MAIN" && entry.run_at === "document_start"
   )),
   "YouTube ad stripping must run in the page at document_start, before the player loads."
 );
 assert(
-  youtubeMain.includes("adPlacements") && youtubeMain.includes("simpl_youtube_ads_off") &&
+  readFileSync(join(ROOT, "youtube-adblock.js"), "utf8").includes("adPlacements") &&
+  readFileSync(join(ROOT, "youtube-adblock.js"), "utf8").includes("simpl_youtube_ads_off") &&
   content.includes("simpl_youtube_ads_off"),
   "YouTube ad stripping or its on/off flag is missing."
 );

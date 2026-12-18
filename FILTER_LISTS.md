@@ -54,10 +54,21 @@ a second. Two things keep it that way:
 `node tools/e2e-adblock.mjs` checks that the master switch toggles quickly.
 
 On YouTube the lists stay off unless "YouTube ad filters" is turned on; Simpl's
-own YouTube blocking handles it by default: `youtube-main.js` removes the ad
-lists (`adPlacements`, `adSlots`) from every player response before the player
-reads them, so ads never load. Ads stitched into the stream are jumped past and
-hidden behind a "Skipping ad" cover. Test: `node tools/e2e-youtube-ads.mjs`.
+own YouTube blocking handles it by default, in layers (see the top of
+`youtube-adblock.js`): ad lists (`adPlacements`, `adSlots`) are stripped from
+every player response (page, fetch, XHR, JSON.parse, Response, and inside
+same-origin iframes) before the player reads them; the patches look native and
+are put back if replaced; YouTube's ad requests are blocked by dynamic DNR rules
+(`adblock-background.js`); any ad that still starts is detected by several
+signals, skipped or jumped past, hidden behind a "Skipping ad" cover, and if it
+won't go away the video reloads where it was. YouTube's anti-blocker measures
+are handled too: its ad checks get empty successful answers instead of
+failures, its "abnormality" callback and 17-second penalty timer are
+neutralised, the warning pop-up / "videos left" countdown / toasts / banners are
+removed from the data and the page, and a video replaced by "Ad blockers are
+not allowed" is requested again and then played in the embedded
+(youtube-nocookie) player. Test:
+`node tools/e2e-youtube-ads.mjs`.
 
 ## Update the bundled lists
 
