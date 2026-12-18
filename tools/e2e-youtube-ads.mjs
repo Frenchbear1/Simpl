@@ -170,6 +170,17 @@ const main = async () => {
     if (!worker) {
       worker = await context.waitForEvent("serviceworker");
     }
+    // Wait until the ad-block engine has put its YouTube rules in place, so
+    // the first page load doesn't race the service worker's startup.
+    let ready = false;
+    for (let attempt = 0; attempt < 100 && !ready; attempt += 1) {
+      ready = await worker.evaluate(async () => {
+        const rules = await chrome.declarativeNetRequest.getDynamicRules();
+        return rules.some((rule) => rule.action.type === "redirect" && rule.condition.urlFilter === "||youtube.com/pagead/");
+      }).catch(() => false);
+      if (!ready) await new Promise((done) => setTimeout(done, 100));
+    }
+    if (!ready) throw new Error("YouTube network rules never appeared");
     await context.route(/^https:\/\/www\.youtube\.com\//, answer);
     await context.route(/^https?:\/\/(?!www\.youtube\.com\/)/, (route) => route.abort());
     const page = await context.newPage();
