@@ -47,7 +47,20 @@
   };
   const SETTING_KEYS = [KEYS.enabled, KEYS.youtube, KEYS.lists, KEYS.paused, KEYS.badge];
   const SCRIPTLET_ID_PREFIX = "simpl-sl-";
-  const DYNAMIC_RULE_IDS = { youtube: 1, paused: 2 };
+  const DYNAMIC_RULE_IDS = { youtube: 1, paused: 2, youtubeAdsFirst: 10 };
+  // YouTube's own ad requests, blocked whenever ad blocking is on, even while
+  // the filter lists are off there. They outrank the YouTube pass-through rule
+  // but not a paused site. Paths come from EasyList and uBlock filters.
+  const YOUTUBE_AD_REQUESTS = [
+    { urlFilter: "||youtube.com/pagead/" },
+    { urlFilter: "||youtube.com/youtubei/v1/player/ad_break" },
+    { urlFilter: "||youtube.com/get_video_info?*adunit" },
+    { urlFilter: "||youtube.com/get_midroll_" },
+    { urlFilter: "||googlesyndication.com^", initiatorDomains: ["youtube.com"] },
+    { urlFilter: "||doubleclick.net^", initiatorDomains: ["youtube.com"] },
+    { urlFilter: "||googleadservices.com^", initiatorDomains: ["youtube.com"] }
+  ];
+  const YOUTUBE_AD_PRIORITY = 200;
   const PAUSE_PRIORITY = 1_000_000;
   const YOUTUBE_PRIORITY = 100;
   const HIDE_ATTRIBUTE = "data-simpl-hide";
@@ -184,6 +197,16 @@
         priority: YOUTUBE_PRIORITY,
         action: { type: "allow" },
         condition: { initiatorDomains: YOUTUBE_DOMAINS }
+      });
+    }
+    if (settings.enabled) {
+      YOUTUBE_AD_REQUESTS.forEach((condition, index) => {
+        rules.push({
+          id: DYNAMIC_RULE_IDS.youtubeAdsFirst + index,
+          priority: YOUTUBE_AD_PRIORITY,
+          action: { type: "block" },
+          condition: { initiatorDomains: YOUTUBE_DOMAINS, ...condition }
+        });
       });
     }
     if (settings.enabled && settings.paused.length) {

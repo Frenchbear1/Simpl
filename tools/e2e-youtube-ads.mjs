@@ -23,7 +23,8 @@ const playerResponse = (id) => ({
   adPlacements: [{ adPlacementRenderer: { config: { kind: "AD_PLACEMENT_KIND_START" } } }],
   adSlots: [{ adSlotRenderer: { adSlotMetadata: { slotType: "SLOT_TYPE_PLAYER_BYTES" } } }],
   playerAds: [{ playerLegacyDesktopWatchAdsRenderer: {} }],
-  adBreakHeartbeatParams: "abc"
+  adBreakHeartbeatParams: "abc",
+  auxiliaryUi: { messageRenderers: { enforcementMessageViewModel: { title: "Ad blockers are not allowed" } } }
 });
 
 const watchPage = `<!doctype html><html><head><title>watch</title>
@@ -34,6 +35,19 @@ const watchPage = `<!doctype html><html><head><title>watch</title>
   <div class="video-ads"><div class="ytp-ad-player-overlay">Ad</div></div>
 </div>
 <script>
+// A stand-in for YouTube's player API.
+const player = document.getElementById("movie_player");
+window.__calls = { seekTo: [], loadVideoById: [] };
+window.__fake = { adState: -1, debug: "", time: 42 };
+Object.assign(player, {
+  getAdState: () => window.__fake.adState,
+  getStatsForNerds: () => ({ debug_info: window.__fake.debug }),
+  getProgressState: () => ({ current: 1, duration: 15 }),
+  getCurrentTime: () => window.__fake.time,
+  getPlayerState: () => 1,
+  seekTo: (time) => window.__calls.seekTo.push(time),
+  loadVideoById: (args) => window.__calls.loadVideoById.push(args)
+});
 window.__results = (async () => {
   const out = {};
   const initial = window.ytInitialPlayerResponse;
@@ -66,6 +80,21 @@ window.__results = (async () => {
 
   const parsed = JSON.parse(JSON.stringify({ playerResponse: ${JSON.stringify(playerResponse("parsed"))} }));
   out.jsonParse = { ads: "adPlacements" in parsed.playerResponse };
+  out.dialogData = "enforcementMessageViewModel" in fetched.auxiliaryUi.messageRenderers;
+
+  // A clean fetch taken from a fresh iframe (a known way around blockers).
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const frameData = await (await frame.contentWindow.fetch("/youtubei/v1/player?frame=1", { method: "POST" })).json();
+  out.iframe = { ads: "adPlacements" in frameData };
+  const frameParsed = frame.contentWindow.JSON.parse(JSON.stringify(${JSON.stringify(playerResponse("frame"))}));
+  out.iframeParse = { ads: "adPlacements" in frameParsed };
+
+  out.looksNative = [fetch, JSON.parse, frame.contentWindow.fetch, Response.prototype.json]
+    .every((fn) => Function.prototype.toString.call(fn).includes("[native code]"));
+
+  out.network = await fetch("/pagead/conversion?x=1").then(() => "loaded", () => "blocked");
+  return out;
   return out;
 })();
 </script>
@@ -136,6 +165,39 @@ const main = async () => {
     check("unrelated responses are untouched", out.otherUntouched);
     check("XHR player response has no ads", !out.xhr.ads && out.xhr.title === "Video xhr");
     check("JSON.parse player response has no ads", !out.jsonParse.ads);
+    check("ad-blocker dialog removed from the data", !out.dialogData);
+    check("fetch from a fresh iframe has no ads", !out.iframe.ads);
+    check("JSON.parse from a fresh iframe has no ads", !out.iframeParse.ads);
+    check("patched functions look native", out.looksNative);
+    check("YouTube ad requests are blocked", out.network === "blocked", out.network);
+
+    // Patches come back if the page swaps them out.
+    await page.evaluate(() => { window.__swapped = () => Promise.reject(new Error("swapped")); window.fetch = window.__swapped; });
+    await page.waitForTimeout(500);
+    const repatched = await page.evaluate(() => window.fetch !== window.__swapped && window.__SIMPL_YOUTUBE_ADBLOCK__.stats.repatched > 0);
+    check("swapped-out fetch is patched again", repatched);
+
+    // Detection signals that are not the player class.
+    await page.evaluate(() => { window.__fake.debug = "SSAP, AD 1/1"; });
+    await page.waitForFunction(() => window.__calls.seekTo.includes(15), null, { timeout: 3000 }).then(() => true, () => false)
+      .then((ok) => check("stitched ad is jumped past", ok));
+    await page.evaluate(() => { window.__fake.debug = ""; });
+
+    await page.evaluate(() => {
+      const dialog = document.createElement("tp-yt-paper-dialog");
+      dialog.append(document.createElement("ytd-enforcement-message-view-model"));
+      document.body.append(dialog);
+    });
+    await page.waitForFunction(() => !document.querySelector("tp-yt-paper-dialog"), null, { timeout: 3000 }).then(() => true, () => false)
+      .then((ok) => check("ad-blocker dialog is closed", ok));
+
+    // An ad that will not go away: the video reloads at the same spot.
+    await page.waitForTimeout(400);
+    await page.evaluate(() => { window.__fake.adState = 1; });
+    const reload = await page.waitForFunction(() => window.__calls.loadVideoById[0], null, { timeout: 8000 })
+      .then((handle) => handle.jsonValue(), () => null);
+    check("stuck ad reloads the video where it was", reload?.videoId === "abc" && reload.startSeconds === 41, JSON.stringify(reload));
+    await page.evaluate(() => { window.__fake.adState = -1; });
 
     // Fallback: an ad that still reaches the player is never visible.
     await page.waitForSelector("#simpl-youtube-ad-style", { state: "attached", timeout: 10000 });
