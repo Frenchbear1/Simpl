@@ -116,6 +116,17 @@ assert(
   options.includes("simpl_youtube_ad_filters_enabled"),
   "The YouTube-only ad-filter setting is incomplete."
 );
+assert(
+  manifest.content_scripts.some((entry) => (
+    entry.js?.includes("youtube-main.js") && entry.world === "MAIN" && entry.run_at === "document_start"
+  )),
+  "YouTube ad stripping must run in the page at document_start, before the player loads."
+);
+assert(
+  youtubeMain.includes("adPlacements") && youtubeMain.includes("simpl_youtube_ads_off") &&
+  content.includes("simpl_youtube_ads_off"),
+  "YouTube ad stripping or its on/off flag is missing."
+);
 assert(!manifest.commands?.["toggle-layout"], "The removed page-arranger command remains registered.");
 assert(
   !manifest.content_scripts.some((entry) => (

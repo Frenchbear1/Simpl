@@ -40,7 +40,7 @@ Copy-paste text for the Simpl listing in the developer dashboard. Keep it in ste
 > A BETTER YOUTUBE
 > • Watch videos in a large preview without leaving the page
 > • Set your default speed, quality and caption style
-> • Skips and speeds through YouTube ads
+> • Removes YouTube video ads before they play, and Shorts ads from the feed
 >
 > 20+ BUILT-IN TOOLS
 > • Links to PDF: click one link and every link like it is picked (or describe them to your AI), then get one merged PDF with a clickable contents page

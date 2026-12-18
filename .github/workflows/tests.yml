@@ -30,6 +30,7 @@ jobs:
       - name: End-to-end tests
         run: |
           node tools/e2e-adblock.mjs
+          node tools/e2e-youtube-ads.mjs
           node tools/e2e-ai.mjs
           node tools/e2e-names.mjs
           node tools/e2e-menu-sync.mjs

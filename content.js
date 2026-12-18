@@ -10,6 +10,9 @@
   const LOG_KEY = "dh_activity";
   const STRICT_ADS_KEY = "simpl_strict_ads_enabled";
   const YOUTUBE_ADS_KEY = "simpl_youtube_ad_filters_enabled";
+  const PAUSED_SITES_KEY = "simpl_paused_sites";
+  // Read by youtube-main.js at document_start, before storage can be reached.
+  const YOUTUBE_ADS_OFF_FLAG = "simpl_youtube_ads_off";
   const UI_PREFS_KEY = "simpl_ui_prefs";
   const UI_PREF_DEFAULTS = {
     vanish: "smooth",
@@ -76,6 +79,7 @@
     nameCache: new WeakMap(),
     globalAdsEnabled: true,
     youtubeAdsEnabled: false,
+    sitePaused: false,
     strictAdsEnabled: true,
     uiPrefs: { ...UI_PREF_DEFAULTS },
     extensionContextInvalidated: false
@@ -1317,6 +1321,34 @@
     accelerateYoutubeAd();
   };
 
+  // Simpl's own YouTube ad blocking (stripping ads from the player, plus
+  // skipping as a fallback) follows the main ad-blocking switch and the
+  // per-site pause. "Use ad filters on YouTube" only adds the filter lists.
+  const adBlockingWantedHere = () => state.globalAdsEnabled && !state.sitePaused;
+
+  const hostIsPaused = (paused) => {
+    const host = siteKey.toLowerCase().replace(/^www\./, "");
+    return Array.isArray(paused) && paused.some((site) => {
+      const entry = String(site || "").toLowerCase().replace(/^www\./, "");
+      return entry && (host === entry || host.endsWith(`.${entry}`));
+    });
+  };
+
+  const writeYoutubeAdsFlag = (enabled) => {
+    if (!isYouTubeSite()) {
+      return;
+    }
+    try {
+      if (enabled) {
+        localStorage.removeItem(YOUTUBE_ADS_OFF_FLAG);
+      } else {
+        localStorage.setItem(YOUTUBE_ADS_OFF_FLAG, "1");
+      }
+    } catch {
+      // Without storage the page just keeps the default (blocking on).
+    }
+  };
+
   const removeYoutubeAdStyle = () => {
     document.getElementById(YOUTUBE_AD_STYLE_ID)?.remove();
   };
@@ -1324,6 +1356,7 @@
   const applyYoutubeAdStyle = (enabled = state.strictAdsEnabled) => {
     state.strictAdsEnabled = enabled !== false;
     syncYoutubeMainStrictAdsState();
+    writeYoutubeAdsFlag(state.strictAdsEnabled);
     if (!state.strictAdsEnabled || !isYouTubeSite()) {
       removeYoutubeAdStyle();
       stopYoutubeCompactor();
@@ -1344,6 +1377,39 @@ ${youtubeAdSelectors.join(",\n")} {
   display: none !important;
   visibility: hidden !important;
   pointer-events: none !important;
+}
+/* If an ad still reaches the player, never show it: the picture, its overlays
+   and banners are hidden while Simpl skips it. The skip button stays clickable
+   for Simpl (opacity does not pass to it). */
+.html5-video-player.ad-showing video,
+.html5-video-player.ad-interrupting video {
+  opacity: 0 !important;
+}
+.html5-video-player.ad-showing .video-ads,
+.html5-video-player.ad-showing .ytp-ad-player-overlay,
+.html5-video-player.ad-showing .ytp-ad-player-overlay-layout,
+.html5-video-player.ad-showing .ytp-ad-module,
+.html5-video-player.ad-showing .ytp-ad-persistent-progress-bar-container,
+.html5-video-player.ad-showing .ytp-chrome-bottom,
+.html5-video-player.ad-showing .ytp-chrome-top {
+  opacity: 0 !important;
+}
+.html5-video-player.ad-showing::after {
+  content: "Skipping ad\\2026";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  color: rgba(255, 255, 255, 0.72);
+  font: 500 15px/1.2 Roboto, Arial, sans-serif;
+  z-index: 70;
+  pointer-events: none;
+}
+ytd-enforcement-message-view-model,
+tp-yt-paper-dialog:has(ytd-enforcement-message-view-model) {
+  display: none !important;
 }
 `;
     startYoutubeCompactor();
@@ -1371,7 +1437,7 @@ ${youtubeAdSelectors.join(",\n")} {
       return null;
     }
 
-    const data = await storageGet([STORE_KEY, STRICT_ADS_KEY, YOUTUBE_ADS_KEY, UI_PREFS_KEY]);
+    const data = await storageGet([STORE_KEY, STRICT_ADS_KEY, YOUTUBE_ADS_KEY, UI_PREFS_KEY, PAUSED_SITES_KEY]);
     if (!extensionContextIsValid()) {
       return null;
     }
@@ -1380,8 +1446,9 @@ ${youtubeAdSelectors.join(",\n")} {
 
     state.globalAdsEnabled = data[STRICT_ADS_KEY] !== false;
     state.youtubeAdsEnabled = data[YOUTUBE_ADS_KEY] === true;
+    state.sitePaused = hostIsPaused(data[PAUSED_SITES_KEY]);
     applyYoutubeAdStyle(
-      state.globalAdsEnabled && (!isYouTubeSite() || state.youtubeAdsEnabled)
+      adBlockingWantedHere()
     );
     const sites = data[STORE_KEY] || {};
     const site = sites[siteKey];
@@ -2654,14 +2721,19 @@ ${youtubeAdSelectors.join(",\n")} {
     if (changes[STRICT_ADS_KEY]) {
       state.globalAdsEnabled = changes[STRICT_ADS_KEY].newValue !== false;
       applyYoutubeAdStyle(
-        state.globalAdsEnabled && (!isYouTubeSite() || state.youtubeAdsEnabled)
+        adBlockingWantedHere()
       );
+    }
+
+    if (changes[PAUSED_SITES_KEY]) {
+      state.sitePaused = hostIsPaused(changes[PAUSED_SITES_KEY].newValue);
+      applyYoutubeAdStyle(adBlockingWantedHere());
     }
 
     if (changes[YOUTUBE_ADS_KEY]) {
       state.youtubeAdsEnabled = changes[YOUTUBE_ADS_KEY].newValue === true;
       applyYoutubeAdStyle(
-        state.globalAdsEnabled && (!isYouTubeSite() || state.youtubeAdsEnabled)
+        adBlockingWantedHere()
       );
     }
 

@@ -54,7 +54,10 @@ a second. Two things keep it that way:
 `node tools/e2e-adblock.mjs` checks that the master switch toggles quickly.
 
 On YouTube the lists stay off unless "YouTube ad filters" is turned on; Simpl's
-own ad skipping handles YouTube by default.
+own YouTube blocking handles it by default: `youtube-main.js` removes the ad
+lists (`adPlacements`, `adSlots`) from every player response before the player
+reads them, so ads never load. Ads stitched into the stream are jumped past and
+hidden behind a "Skipping ad" cover. Test: `node tools/e2e-youtube-ads.mjs`.
 
 ## Update the bundled lists
 
