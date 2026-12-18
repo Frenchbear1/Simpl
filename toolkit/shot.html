@@ -11,6 +11,20 @@
       .stage { display: grid; place-items: center; padding: 16px; background: repeating-conic-gradient(var(--hover) 0% 25%, transparent 0% 50%) 50% / 20px 20px; border-radius: 14px; border: 1px solid var(--line); min-height: 200px; }
       .stage img { max-width: 100%; height: auto; box-shadow: 0 10px 40px rgba(15,23,42,.25); border-radius: 4px; }
       .stage img.fit { max-height: 74vh; }
+      .stage { position: relative; }
+      .stage img { display: none; }
+      .stage canvas { max-width: 100%; height: auto; box-shadow: 0 10px 40px rgba(15,23,42,.25); border-radius: 4px; touch-action: none; display: block; }
+      .stage canvas.fit { max-height: 74vh; width: auto; }
+      .markup { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; margin-bottom: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--shadow); position: sticky; top: 8px; z-index: 2; }
+      .markup .group { display: flex; align-items: center; gap: 2px; }
+      .markup .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+      .markup button.icon { width: 34px; border-color: transparent; background: transparent; }
+      .markup button.icon.on { background: var(--accent-soft); color: var(--accent-strong); }
+      .markup .swatch { width: 22px; height: 22px; min-height: 22px; padding: 0; border-radius: 50%; border: 2px solid var(--line); }
+      .markup .swatch.on { outline: 2px solid var(--accent); outline-offset: 2px; }
+      .markup input[type="range"] { width: 90px; accent-color: var(--accent); }
+      .markup .hint { color: var(--muted); font-size: 12px; margin-left: auto; padding-right: 6px; }
+      .text-input { position: absolute; min-width: 120px; padding: 2px 4px; border: 1.5px dashed var(--accent); background: rgba(255,255,255,.85); font-weight: 600; font-family: Inter, system-ui, sans-serif; line-height: 1.25; resize: none; overflow: hidden; z-index: 3; border-radius: 4px; }
     </style>
   </head>
   <body>
@@ -27,8 +41,21 @@
         <button id="png" class="primary" type="button" disabled>Save PNG</button>
       </header>
       <div id="error" class="notice bad" hidden></div>
-      <div class="stage"><img id="img" class="fit" alt="Screenshot"></div>
+      <div class="markup" id="markup" hidden aria-label="Mark up the screenshot">
+        <div class="group" id="tools"></div>
+        <span class="sep"></span>
+        <div class="group" id="colors"></div>
+        <span class="sep"></span>
+        <label class="small muted row" title="Line and text size">Size <input id="size" type="range" min="1" max="10" value="3"></label>
+        <span class="sep"></span>
+        <button id="undo" class="icon" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+        <button id="redo" class="icon" type="button" title="Redo (Ctrl+Y)" aria-label="Redo" disabled><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+        <button id="clearMarks" class="icon" type="button" title="Remove all marks" aria-label="Remove all marks" disabled><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/></svg></button>
+        <span class="hint">Draw on the screenshot, then copy or save it.</span>
+      </div>
+      <div class="stage" id="stage"><img id="img" class="fit" alt="Screenshot"><canvas id="canvas" class="fit" aria-label="Screenshot"></canvas></div>
     </div>
+    <script src="annotate.js"></script>
     <script src="shot.js"></script>
   </body>
 </html>

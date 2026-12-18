@@ -123,6 +123,7 @@
     blob = await canvas.convertToBlob({ type: "image/png" });
     $("img").src = URL.createObjectURL(blob);
     $("heading").textContent = pageTitle;
+    await window.SimplAnnotate?.load(blob);
     $("sub").textContent = `${canvas.width} × ${canvas.height} px · ${(blob.size / 1048576).toFixed(1)} MB`;
     for (const id of ["copy", "jpg", "png"]) $(id).disabled = false;
     const me = await chrome.tabs.getCurrent();
@@ -137,8 +138,14 @@
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 20000);
   };
-  $("png").addEventListener("click", () => save(blob, "png"));
+  // With marks (or a crop) the marked-up image is what gets saved and copied.
+  const finalPng = async () => (window.SimplAnnotate?.dirty() ? window.SimplAnnotate.toBlob("image/png") : blob);
+  $("png").addEventListener("click", async () => save(await finalPng(), "png"));
   $("jpg").addEventListener("click", async () => {
+    if (window.SimplAnnotate?.dirty()) {
+      save(await window.SimplAnnotate.toBlob("image/jpeg", 0.92), "jpg");
+      return;
+    }
     const bmp = await createImageBitmap(blob);
     const c = new OffscreenCanvas(bmp.width, bmp.height);
     const ctx = c.getContext("2d");
@@ -149,14 +156,17 @@
   });
   $("copy").addEventListener("click", async () => {
     try {
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": finalPng() })]);
       $("copy").textContent = "Copied";
     } catch {
       $("copy").textContent = "Couldn't copy";
     }
     setTimeout(() => { $("copy").textContent = "Copy"; }, 1600);
   });
-  $("fit").addEventListener("change", () => $("img").classList.toggle("fit", $("fit").checked));
+  $("fit").addEventListener("change", () => {
+    $("img").classList.toggle("fit", $("fit").checked);
+    $("canvas").classList.toggle("fit", $("fit").checked);
+  });
 
   run().catch(async (e) => {
     $("heading").textContent = "Couldn't take the screenshot";

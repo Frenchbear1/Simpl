@@ -4,7 +4,7 @@
   "use strict";
   if (globalThis.SimplToolColor) return;
   globalThis.SimplToolColor = true;
-  const { h, icon, panel, toast, copy } = globalThis.SimplKit;
+  const { h, icon, panel, toast, copy, send } = globalThis.SimplKit;
   const HISTORY_KEY = "simpl_color_history";
 
   const PANEL_CSS = `
@@ -67,7 +67,9 @@
     const pickBtn = h("button", { type: "button", class: "primary", html: `${icon("cursor")} Pick a color` });
     ui.body.append(swatch, codes, h("h4", { text: "Recent" }), histEl, h("h4", { text: "This page's colors" }), paletteEl);
     ui.foot.hidden = false;
-    ui.foot.append(h("span", { class: "grow small muted", text: "Click a code to copy it" }), pickBtn);
+    const hoverBtn = h("button", { type: "button", title: "Hover any text to see its font and its colors as HEX", text: "Hover text" });
+    hoverBtn.addEventListener("click", () => send({ type: "SIMPL_TOOL_RUN", tool: "fonts" }));
+    ui.foot.append(h("span", { class: "grow small muted", text: "Click a code to copy it" }), hoverBtn, pickBtn);
 
     const show = (hex) => {
       current = hex;

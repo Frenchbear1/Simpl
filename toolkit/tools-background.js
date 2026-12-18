@@ -50,6 +50,19 @@
       await openPage(`toolkit/cookies.html${q}`, tab);
       return { ok: true };
     }
+    if (toolId === "tabs") {
+      await openPage("toolkit/tabs.html", tab);
+      return { ok: true };
+    }
+    if (toolId === "privacy") {
+      const q = tab?.url && isWeb(tab.url) ? `?site=${encodeURIComponent(new URL(tab.url).hostname.replace(/^www\./, ""))}` : "";
+      await openPage(`privacy/report.html${q}`, tab);
+      return { ok: true };
+    }
+    if (toolId === "focus") {
+      await openPage("options.html#focus", tab);
+      return { ok: true };
+    }
     if (toolId === "tablinks") {
       const tabs = await chrome.tabs.query({ windowId: tab?.windowId ?? chrome.windows.WINDOW_ID_CURRENT });
       const list = tabs.filter((t) => t.url).map((t) => ({ title: t.title || t.url, url: t.url }));

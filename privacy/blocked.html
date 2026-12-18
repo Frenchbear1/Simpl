@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Focus time – Simpl</title>
+    <script src="../ui-theme.js"></script>
+    <link rel="stylesheet" href="../toolkit/page.css">
+    <style>
+      body { min-height: 100vh; display: grid; place-items: center; background: radial-gradient(1200px 600px at 50% -10%, var(--accent-soft), var(--bg)); }
+      .box { width: min(520px, calc(100vw - 32px)); text-align: center; padding: 36px 30px 28px; }
+      .ring { width: 92px; height: 92px; margin: 0 auto 18px; border-radius: 50%; display: grid; place-items: center; color: var(--accent-strong); background: var(--accent-soft); }
+      .ring svg { width: 44px; height: 44px; }
+      h1 { font-size: 24px; letter-spacing: -0.02em; margin-bottom: 8px; }
+      .site { font-weight: 700; color: var(--ink); }
+      .lead { color: var(--muted); margin-bottom: 18px; }
+      .left { font-size: 34px; font-weight: 750; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; margin: 6px 0 18px; }
+      .row { justify-content: center; }
+      .quote { margin-top: 22px; color: var(--muted); font-size: 13px; font-style: italic; }
+    </style>
+  </head>
+  <body>
+    <main class="card box">
+      <div class="ring" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg></div>
+      <h1>Focus time</h1>
+      <p class="lead"><span class="site" id="site">This site</span> is blocked right now so you can stay on track.</p>
+      <div class="left" id="left" hidden></div>
+      <div class="row">
+        <button id="back" type="button">Go back</button>
+        <button id="break" type="button" title="Open it for 5 minutes (3 breaks a day)">Take a 5-minute break</button>
+        <button id="settings" class="ghost" type="button">Focus settings</button>
+      </div>
+      <p id="msg" class="small muted" style="margin-top:12px" hidden></p>
+      <p class="quote" id="quote"></p>
+    </main>
+    <script src="blocked.js"></script>
+  </body>
+</html>

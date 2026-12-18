@@ -15,8 +15,8 @@
       keywords: "print pdf save export",
       icon: P('<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>') },
     { id: "shot", name: "Screenshot", group: "Save & capture", run: "page", files: ["toolkit/screenshot.js"],
-      desc: "Capture what you see, the whole page, an area, or one element.",
-      keywords: "capture image png screen full page",
+      desc: "Capture what you see, the whole page, an area, or one element. Then draw, blur or crop it.",
+      keywords: "capture image png screen full page annotate markup draw arrow blur crop",
       icon: P('<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/>') },
     { id: "transcript", name: "YouTube transcript", group: "Save & capture", run: "page", files: ["toolkit/transcript.js"], youtube: true,
       desc: "Read, search and download a video's transcript (or a whole playlist's).",
@@ -48,6 +48,10 @@
       desc: "Pick any color on screen and copy it as HEX, RGB or HSL. See the page's palette.",
       keywords: "color eyedropper hex rgb palette",
       icon: P('<path d="m14 7 3 3"/><path d="M5 19l1-4 9.5-9.5a2.1 2.1 0 0 1 3 3L9 18z"/>') },
+    { id: "fonts", name: "Font finder", group: "Measure & inspect", run: "page", files: ["toolkit/fonts.js"],
+      desc: "Hover any text to see its font, size and colors as HEX. See every font the page uses.",
+      keywords: "font identify what font typeface family hex color text colour identifier whatfont",
+      icon: P('<path d="M4 20 10 4h2l6 16"/><path d="M6.5 14h9"/><path d="M17 20h4"/>') },
     { id: "inspect", name: "Inspect styles", group: "Measure & inspect", run: "page", files: ["toolkit/inspect.js"],
       desc: "Hover anything to see its size, font, colors and spacing. Click to copy its CSS.",
       keywords: "inspect font css size spacing what font",
@@ -84,6 +88,10 @@
       desc: "Speed up any video up to 16×, loop it, pop it out, or save a frame.",
       keywords: "video speed playback fast slow pip picture loop",
       icon: P('<rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/>') },
+    { id: "reader", name: "Reader mode", group: "Page tweaks", run: "page", files: ["toolkit/reader.js"],
+      desc: "Show just the article in a clean, comfortable view, and have it read aloud.",
+      keywords: "reader read aloud text to speech tts listen article clean view voice speak",
+      icon: P('<path d="M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3z"/><path d="M21 5h-6a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7z"/>') },
     { id: "edit", name: "Edit page text", group: "Page tweaks", run: "page", files: ["toolkit/page-tweaks.js"],
       desc: "Type straight onto the page to change any text, for mockups or screenshots.",
       keywords: "edit design mode text change mockup",
@@ -102,6 +110,10 @@
       icon: P('<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/>') },
 
     // ---- Tabs
+    { id: "tabs", name: "Tab manager", group: "Tabs", run: "browser",
+      desc: "See all your tabs, save groups of them for later, suspend idle ones to free memory, and find duplicates.",
+      keywords: "tabs manager sessions save restore suspend sleep memory duplicates groups windows",
+      icon: P('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5M13 4v5"/>') },
     { id: "tablinks", name: "Copy tab links", group: "Tabs", run: "browser",
       desc: "Copy the title and link of every tab in this window.",
       keywords: "tabs copy urls list markdown",
@@ -114,9 +126,20 @@
       desc: "Close tabs that show the same page twice in this window.",
       keywords: "tabs duplicates close clean",
       icon: P('<rect x="3" y="7" width="13" height="13" rx="2"/><path d="M8 3h11a2 2 0 0 1 2 2v11"/><path d="m7 11 5 5M12 11l-5 5"/>') }
+    ,
+
+    // ---- Privacy & focus
+    { id: "privacy", name: "Privacy report", group: "Privacy & focus", run: "browser",
+      desc: "See which trackers and ads Simpl blocked on each site, and the cookie banners it refused for you.",
+      keywords: "privacy report trackers blocked stats cookies consent gdpr",
+      icon: P('<path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="M9 13v-2M12 13V9M15 13v-3"/>') },
+    { id: "focus", name: "Focus mode", group: "Privacy & focus", run: "browser",
+      desc: "Block distracting sites for a while or on a schedule, and hide YouTube Shorts and recommendations.",
+      keywords: "focus distraction block sites schedule pomodoro productivity shorts recommendations youtube",
+      icon: P('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>') }
   ];
 
-  const GROUPS = ["Save & capture", "Measure & inspect", "Automate", "Page tweaks", "Tabs"];
+  const GROUPS = ["Save & capture", "Measure & inspect", "Automate", "Page tweaks", "Tabs", "Privacy & focus"];
   const byId = Object.fromEntries(TOOLS.map((tool) => [tool.id, tool]));
   globalThis.SimplToolCatalog = Object.freeze({ TOOLS, GROUPS, byId });
 })();

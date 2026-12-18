@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Tab manager – Simpl</title>
+    <script src="../ui-theme.js"></script>
+    <link rel="stylesheet" href="page.css">
+    <style>
+      .wrap { max-width: 1080px; }
+      .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+      @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+      .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+      .controls input[type="search"] { flex: 1; min-width: 200px; }
+      .win-head { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+      .win-head:first-child { margin-top: 0; }
+      .win-head .grow { flex: 1; }
+      .tabrow { cursor: default; }
+      .tabrow img, .tabrow .fav { width: 16px; height: 16px; border-radius: 4px; flex: 0 0 auto; }
+      .tabrow .fav { background: var(--line); }
+      .tabrow.discarded .t { color: var(--muted); }
+      .tabrow.discarded img { filter: grayscale(1); opacity: .6; }
+      .tabrow.active { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); }
+      .tabrow .acts { display: flex; gap: 2px; opacity: 0; transition: opacity 120ms ease; }
+      .tabrow:hover .acts, .tabrow:focus-within .acts { opacity: 1; }
+      .tabrow .acts button { min-height: 28px; height: 28px; width: 28px; padding: 0; border-color: transparent; background: transparent; }
+      .tag { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 650; background: var(--hover); color: var(--muted); white-space: nowrap; }
+      .tag.dupe { background: var(--warn-soft); color: var(--warn); }
+      .tag.sleep { background: var(--accent-soft); color: var(--accent-strong); }
+      .side .card h2 { display: flex; align-items: center; gap: 8px; }
+      .setting { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; }
+      .setting input[role="switch"] { margin-left: auto; }
+      .setting strong { display: block; font-size: 13.5px; }
+      .setting small { display: block; color: var(--muted); font-size: 12px; }
+      .saved li { flex-wrap: wrap; }
+      .saved .tabs-in { flex-basis: 100%; display: none; margin: 6px 0 2px; padding-left: 4px; font-size: 12px; color: var(--muted); }
+      .saved li.open .tabs-in { display: block; }
+      .saved .tabs-in a { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); text-decoration: none; padding: 2px 0; }
+      .saved .tabs-in a:hover { color: var(--accent-strong); }
+      .saved .name { cursor: pointer; }
+      .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 9px 16px; border-radius: 999px; background: #0f172a; color: #fff; font-weight: 600; box-shadow: 0 10px 30px rgba(2,6,23,.3); }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <img src="../icons/icon-48.png" alt="" width="36" height="36">
+        <div class="titles">
+          <h1>Tab manager</h1>
+          <p id="stats">Loading your tabs…</p>
+        </div>
+      </header>
+      <div class="layout">
+        <section class="card">
+          <div class="controls">
+            <input id="q" type="search" placeholder="Search open tabs" aria-label="Search open tabs" autocomplete="off">
+            <button id="dupes" type="button" title="Close tabs that show the same page twice">Close duplicates</button>
+            <button id="sleepAll" type="button" title="Suspend every tab you aren't looking at">Suspend others</button>
+          </div>
+          <div id="tabs"></div>
+        </section>
+        <aside class="side">
+          <section class="card">
+            <h2>Save tabs for later</h2>
+            <p class="small muted" style="margin-bottom:10px">Keep a set of tabs as a group and open them again any time.</p>
+            <div class="row" style="margin-bottom:10px">
+              <input id="groupName" type="text" placeholder="Group name (optional)" aria-label="Group name" class="grow">
+            </div>
+            <div class="row">
+              <button id="saveWindow" class="primary" type="button">Save this window</button>
+              <button id="saveAll" type="button">Save all</button>
+            </div>
+            <label class="check small" style="margin-top:10px"><input id="closeAfter" type="checkbox"> Close the tabs after saving</label>
+            <ul id="saved" class="list saved" style="margin-top:12px"></ul>
+          </section>
+          <section class="card">
+            <h2>Suspend idle tabs</h2>
+            <p class="small muted">A suspended tab stays in the tab strip but frees its memory. It reloads when you click it.</p>
+            <label class="setting"><span><strong>Suspend tabs automatically</strong><small>When you haven't looked at them for a while.</small></span><input id="auto" type="checkbox" role="switch"></label>
+            <label class="setting" style="align-items:center"><span class="grow"><strong>After</strong></span>
+              <select id="minutes" aria-label="Minutes before a tab is suspended">
+                <option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option>
+                <option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option>
+              </select>
+            </label>
+            <label class="check small" style="margin:6px 0"><input id="skipPinned" type="checkbox"> Never suspend pinned tabs</label>
+            <label class="check small" style="margin:6px 0"><input id="skipAudio" type="checkbox"> Never suspend tabs playing sound</label>
+          </section>
+        </aside>
+      </div>
+    </div>
+    <script src="tabs.js"></script>
+  </body>
+</html>

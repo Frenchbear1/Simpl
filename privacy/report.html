@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Privacy report – Simpl</title>
+    <script src="../ui-theme.js"></script>
+    <link rel="stylesheet" href="../toolkit/page.css">
+    <style>
+      .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+      .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow); }
+      .tile b { display: block; font-size: 26px; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+      .tile span { color: var(--muted); font-size: 12.5px; }
+      .bars { display: grid; gap: 6px; }
+      .bar-row { display: grid; grid-template-columns: minmax(120px, 220px) 1fr 56px; gap: 10px; align-items: center; font-size: 13px; }
+      .bar-row .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .bar-row .track { height: 8px; border-radius: 999px; background: var(--hover); overflow: hidden; }
+      .bar-row .track span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+      .bar-row .n { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .sites li { cursor: pointer; flex-wrap: wrap; }
+      .sites li .detail { flex-basis: 100%; display: none; padding: 8px 2px 2px; }
+      .sites li.open .detail { display: block; }
+      .pill { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 650; background: var(--hover); color: var(--ink-2); }
+      .pill.t { background: var(--accent-soft); color: var(--accent-strong); }
+      .pill.c { background: var(--good-soft); color: var(--good); }
+      .pill.s { background: var(--danger-soft); color: var(--danger); }
+      .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+      .controls input { flex: 1; min-width: 180px; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <img src="../icons/icon-48.png" alt="" width="36" height="36">
+        <div class="titles">
+          <h1>Privacy report</h1>
+          <p id="since">What Simpl blocked for you, site by site. It stays on this computer.</p>
+        </div>
+        <button id="refresh" type="button">Refresh</button>
+        <button id="clear" class="danger" type="button">Clear</button>
+      </header>
+      <div id="perm" class="notice" hidden>
+        <strong>Turn on the detailed report</strong> to see which ads and trackers were blocked on each site. Chrome asks you once; Simpl reads what its own filters blocked and keeps the counts on this computer.
+        <div class="row" style="margin-top:10px"><button id="grant" class="primary" type="button">Turn on</button></div>
+      </div>
+      <div class="tiles">
+        <div class="tile"><b id="tTotal">0</b><span>requests blocked</span></div>
+        <div class="tile"><b id="tTrackers">0</b><span>trackers</span></div>
+        <div class="tile"><b id="tAds">0</b><span>ads</span></div>
+        <div class="tile"><b id="tConsent">0</b><span>cookie banners refused</span></div>
+        <div class="tile"><b id="tSites">0</b><span>websites</span></div>
+      </div>
+      <section class="card">
+        <h2>Most blocked</h2>
+        <p class="small muted" style="margin-bottom:10px">The tracker and ad companies Simpl stopped most often.</p>
+        <div id="top" class="bars"></div>
+      </section>
+      <section class="card">
+        <div class="controls">
+          <h2 class="grow" style="margin:0">Websites</h2>
+          <input id="q" type="search" placeholder="Find a website" aria-label="Find a website">
+        </div>
+        <ul id="sites" class="list sites"></ul>
+      </section>
+    </div>
+    <script src="report.js"></script>
+  </body>
+</html>

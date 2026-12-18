@@ -29,6 +29,8 @@ Nothing is sent to an AI provider until you have added a key and made a request.
 
 **Google sync (optional).** If you press "Sign in with Google" in Settings → Sync, Simpl stores a copy of your hidden elements, AI presets and settings (and your API keys only if you turned on encrypted key sync) in a hidden app folder in your own Google Drive (the `drive.appdata` scope), and reads your Google account's email address to show which account is signed in. Simpl cannot see any of your other Drive files, and this data goes straight between your browser and Google; it never passes through a Simpl server. You can sign out at any time and choose to delete that copy.
 
+**Cookie banners, privacy report, Focus and tabs.** These work entirely on your computer. Simpl clicks "Reject" on cookie banners in the page itself. The privacy report counts what Simpl's own filters blocked on each site; to do that it asks Chrome, only after you press "Turn on" in the report, for the optional permission to read which of its rules matched (`declarativeNetRequestFeedback`). Those counts, your Focus sites and schedule, and your saved tab groups stay in Simpl's local storage and are never sent anywhere. You can clear the report at any time.
+
 ## What Simpl never does
 
 - No analytics, telemetry, crash reporting or advertising IDs.

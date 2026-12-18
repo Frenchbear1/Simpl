@@ -2474,3 +2474,32 @@ button.google-button:disabled {
   color: var(--ink);
   font-weight: 650;
 }
+
+/* ------------------------------------------------------------ focus & cookie banners */
+
+.day-chip.on,
+.site-chip.on {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+}
+
+.day-chip {
+  min-width: 46px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.site-chip {
+  min-height: 28px;
+  font-size: 12px;
+}
+
+#focusHero.on .hero-icon {
+  color: #fff;
+  background: var(--accent);
+}

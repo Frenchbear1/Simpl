@@ -6,6 +6,8 @@ importScripts("adblock-background.js");
 importScripts("sites-sync.js");
 // Tools (Links to PDF, Flows, ruler, screenshots, transcripts…) live in toolkit/.
 importScripts("toolkit/catalog.js", "toolkit/tools-background.js");
+// Cookie banner auto-reject, privacy report, Focus mode and tab suspending live in privacy/.
+importScripts("privacy/privacy-background.js");
 
 (() => {
   "use strict";
@@ -131,7 +133,7 @@ importScripts("toolkit/catalog.js", "toolkit/tools-background.js");
       for (const item of items) {
         chrome.contextMenus.create({ ...item, contexts: MENU_CONTEXTS, documentUrlPatterns: MENU_PATTERNS }, () => void chrome.runtime.lastError);
       }
-      for (const id of ["ruler", "shot", "color", "pdf", "markdown", "inspect", "blueprint", "video", "qr"]) {
+      for (const id of ["ruler", "shot", "color", "fonts", "pdf", "markdown", "reader", "inspect", "blueprint", "video", "qr"]) {
         const tool = self.SimplToolCatalog?.byId[id];
         if (!tool) continue;
         chrome.contextMenus.create({ id: `simpl-tool-${id}`, parentId: "simpl-tools", title: tool.name, contexts: MENU_CONTEXTS, documentUrlPatterns: MENU_PATTERNS }, () => void chrome.runtime.lastError);
@@ -192,6 +194,9 @@ importScripts("toolkit/catalog.js", "toolkit/tools-background.js");
     }
     if (typeof message?.type === "string" && (message.type.startsWith("SIMPL_TOOL_") || message.type.startsWith("SIMPL_FLOW_"))) {
       return false; // answered by toolkit/tools-background.js
+    }
+    if (typeof message?.type === "string" && /^SIMPL_(PRIVACY|FOCUS|TABS)_/.test(message.type)) {
+      return false; // answered by privacy/privacy-background.js
     }
     handleRuntimeMessage(message, sender)
       .then((response) => {

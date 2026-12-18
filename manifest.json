@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Simpl",
-  "version": "1.28.0",
+  "version": "1.29.0",
   "minimum_chrome_version": "121",
-  "description": "Block ads and annoyances, hide any page element, change any website with your own AI, and use 20+ built-in tools.",
+  "description": "Block ads, trackers and cookie banners, hide any page element, change any website with your own AI, and use 30 built-in tools.",
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -18,7 +18,8 @@
   "optional_permissions": [
     "userScripts",
     "identity",
-    "debugger"
+    "debugger",
+    "declarativeNetRequestFeedback"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -134,6 +135,27 @@
         "youtube-preview.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "privacy/consent.js"
+      ],
+      "run_at": "document_end",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "http://*.youtube.com/*",
+        "https://*.youtube.com/*"
+      ],
+      "js": [
+        "privacy/youtube-focus.js"
+      ],
+      "run_at": "document_start"
     }
   ],
   "commands": {
@@ -162,12 +184,27 @@
     },
     "tool-flows": {
       "description": "Open Flows (record and replay)"
+    },
+    "tool-reader": {
+      "description": "Open reader mode"
+    },
+    "tool-fonts": {
+      "description": "Find fonts and colors"
     }
   },
   "web_accessible_resources": [
     {
       "resources": [
         "resources/*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ],
+      "use_dynamic_url": false
+    },
+    {
+      "resources": [
+        "privacy/blocked.html"
       ],
       "matches": [
         "<all_urls>"

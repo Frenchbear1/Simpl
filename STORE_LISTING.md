@@ -19,7 +19,9 @@ Copy-paste text for the Simpl listing in the developer dashboard. Keep it in ste
 > BLOCK ADS, TRACKERS AND SCAMS
 > • Built on trusted community lists: EasyList, EasyPrivacy, uBlock Origin filters and AdGuard filters
 > • Blocks ads, tracking scripts, tracking parameters in links, and known malware and scam sites
-> • Optional lists for cookie banners and annoyances like newsletter pop-ups and chat widgets
+> • Rejects cookie banners for you (OneTrust, Cookiebot, Didomi, Quantcast and 25+ more, in 15 languages)
+> • A privacy report shows which trackers were blocked on each site
+> • Optional lists for annoyances like newsletter pop-ups and chat widgets
 > • Pause blocking on any site with one switch
 > • Lists ship inside Simpl, so blocking starts instantly and nothing is downloaded while you browse
 >
@@ -42,11 +44,17 @@ Copy-paste text for the Simpl listing in the developer dashboard. Keep it in ste
 > • Set your default speed, quality and caption style
 > • Removes YouTube video ads before they play, and Shorts ads from the feed
 >
-> 20+ BUILT-IN TOOLS
+> FOCUS
+> • Block distracting sites for 25 minutes, a few hours, or on a weekly schedule
+> • Hide YouTube Shorts, recommendations and comments, always or only during focus time
+>
+> 30 BUILT-IN TOOLS
 > • Links to PDF: click one link and every link like it is picked (or describe them to your AI), then get one merged PDF with a clickable contents page
 > • YouTube transcripts: search, jump to any line, and download as text, SRT, VTT, Markdown or JSON, even for a whole playlist
 > • Flows: record what you do on a site and replay it with one click, or have it run by itself
-> • A true-to-scale on-screen ruler, screenshots (full page, area or element), color picker, style inspector, QR codes
+> • Screenshots (full page, area or element) you can mark up with arrows, boxes, text, blur and crop
+> • Reader mode that reads articles aloud, a tab manager that saves tab groups and suspends idle tabs
+> • A true-to-scale on-screen ruler, font finder, color picker, style inspector, QR codes
 > • Save pages as PDF or Markdown, grab every image, export tables to CSV, export cookies.txt, video speed control, and more
 >
 > PRIVATE BY DESIGN
@@ -71,10 +79,11 @@ Copy-paste text for the Simpl listing in the developer dashboard. Keep it in ste
 | activeTab | Acts on the current tab from the toolbar popup and keyboard shortcuts. |
 | contextMenus | Adds "Hide this element", "Minimize this element", "Change this with AI" and a Tools submenu to the right-click menu. |
 | sidePanel | Shows the AI Modify panel. |
-| alarms | Schedules the optional Google sync (every 30 minutes). |
+| alarms | Schedules the optional Google sync (every 30 minutes), Focus mode's start and end times, and suspending idle tabs when the user turns that on. |
 | userScripts (optional) | Runs JavaScript that is part of a change the user asked for and reviewed, only after the user enables "Allow user scripts". |
 | cookies | The cookies.txt tool exports the current site's cookies to a file on the user's computer when they ask. Cookies are shown on an extension page and never sent anywhere. |
 | debugger (optional) | Asked for only when the user first uses Links to PDF or Save page as PDF, to print pages to PDF with Chrome's built-in printer. |
+| declarativeNetRequestFeedback (optional) | Asked for only when the user turns on the privacy report, to count which of Simpl's own filter rules blocked something on each site. The counts stay on the user's computer. |
 | identity (optional) | Opens Google sign-in only when the user presses "Sign in with Google" to sync their settings through a private app folder in their own Google Drive. |
 
 **Remote code:** No. All extension code ships in the package. JavaScript written for a user's own requested page change runs only through the chrome.userScripts API after the user enables it.
